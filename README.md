@@ -41,9 +41,46 @@ timeplanner summary           # M1：笔记/AW/天气/日历 只读汇总
 | `timeplanner log START END BUCKET SUMMARY...` | 录一条 Actual 事件（②自报层） | — |
 | `timeplanner reflect [--date]` | 晚间复盘：①Plan vs ②Actual vs ③Observed | Agent SDK |
 | `timeplanner memory [--clear]` | 看/清 planner 记忆（规划思考 + 候选原则） | — |
+| `timeplanner softbar` | 屏幕浮动条：一键切 bucket 软记录时间，写进 ②Actual | PySide6（`.[softbar]`） |
+| `timeplanner rec <bucket> [描述] \| stop \| status` | 浮动条的命令行版：开始/切换、停止、看状态 | — |
 
 写入流程（辅助式）：`plan`（agent stage 草案）→ `confirm`（看 diff）→ `confirm --yes`（落地）。
 本地 timeline 存在 `data/plan.json` / `data/actual.json`（gitignore），schema 与 GCal 事件一致。
+
+### 休息与恢复
+
+`core/recovery.py` 每天判断今天是哪种日子，plan 按它排，`confirm` 和 `stage_plan` 会给软提醒（不拦截）：
+
+| 日子 | 怎么判断 | 怎么排 |
+|---|---|---|
+| 休息日 | `TIMEPLANNER_REST_WEEKDAY`（默认周六） | 全天不排 main/side |
+| 大事件当天 | 当天事件/📅 deadline 命中大事件关键词（终面、onsite、deadline、投稿…） | 事件结束后 off |
+| 回来日 | 昨天有大事件 | 上午 off，下午回主场，底线一件小事 |
+| 小事件当天 | 命中小事件关键词（面试、phone screen…） | 面完那个晚上 off |
+
+优先级：大事件当天 > 休息日 > 回来日 > 小事件当天。大事件在休息日前一天时，恢复并进休息日，不额外再休。
+另外每天都检查：fun 紧跟 main/side 时提醒中间加 10–15min 收尾（写 next action → 收拾房间 → 玩）。
+事件来源：订阅日历、Plan 里手建的外部事件、Actual 记录、项目笔记里当天的 📅 deadline；planner 自己排的块和「准备/mock/复盘」这类不算。
+规则原文见 `principles.md`「休息与恢复」。设计与改动总览见 [docs/休息与恢复-softbar-提案.md](docs/休息与恢复-softbar-提案.md)。
+
+### 浮动条 softbar 与多端
+
+```bash
+pip install -e '.[softbar]'
+timeplanner softbar
+```
+
+屏幕顶部一条置顶细条：今天是哪种日子 · 当前计划块和剩余时间 · 正在记录的活动。点一个 bucket 就结束上一段、
+写进 ②Actual、开始下一段；描述可选（输入框里打字回车，按关键词猜 bucket）。工作直接切到「玩」时会问要不要先收尾 12 分钟；
+休息日 / 回来日上午 / 事件后点 main、side，会提示一次，再点一次照样开始。关掉浮动条不会停止记录
+（进行中那段存在 `data/running.json`），拖动可移位置；双击条或右键可收起成小条；右键还能取消置顶、刷新、回到顶部、退出（收起和置顶状态会记住）。菜单栏（Windows 是托盘）里有个小圆点，颜色就是正在记的 bucket；右键浮动条「收进菜单栏」可以把条藏进去，点圆点的菜单能直接切 bucket、停止、或「显示浮动条」。电脑睡眠/待机、20 分钟没操作、或者关机，正在记的 main/side/fun 会自动结束，时间算到你离开那一刻（生活/健康不会，那时你本来就不在电脑前）。找不到条了，就再开一次（Spotlight 打开 app，或 `timeplanner softbar`），它会把正在跑的那个调回屏幕上。
+
+想让它像个 app 一样常驻：`timeplanner softbar --install`。macOS 会建 `~/Applications/TimePlanner Softbar.app`
+（Spotlight 能搜到、Dock 不显示图标）并登录自启、崩了自动重启；Windows 放一个开机启动项。同时只会有一个浮动条。
+`timeplanner softbar --uninstall` 全部移除。
+
+多端靠 GCal 后端同步：Mac 和 Windows 各开一个浮动条、`TIMEPLANNER_BACKEND=gcal`，写的是同一个「Actual」日历。
+Apple Watch 用快捷指令往这个日历写，见 [docs/apple-watch-shortcuts.md](docs/apple-watch-shortcuts.md)。
 
 ### Planner 记忆（自进化雏形）
 

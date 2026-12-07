@@ -16,7 +16,7 @@ import datetime as dt
 import sys
 
 from .config import config
-from .core import activitywatch, aw_sync, backend, cubox, gcal, memory, notes, rollover, weather
+from .core import activitywatch, aw_sync, backend, cubox, gcal, memory, notes, recovery, rollover, weather
 
 
 def _date(s: str | None) -> dt.date:
@@ -80,6 +80,7 @@ def cmd_summary(args) -> int:
     print(notes.summary(d))
     print("\n" + aw_sync.summary(d))
     print("\n" + weather.summary(d))
+    print("\n" + recovery.summary(d))
     print("\n" + backend.summary(d, "plan"))
     print("\n" + backend.summary(d, "actual"))
     refs = gcal.refs_summary(d)
@@ -228,6 +229,53 @@ def cmd_reclassify(args) -> int:
     return 0
 
 
+def cmd_softbar(args) -> int:
+    """Floating always-on-top bar for one-click soft time recording (PySide6 soft dependency)."""
+    try:
+        import PySide6  # noqa: F401
+    except ImportError:
+        print(f"⚠️ 当前 Python（{sys.executable}）里没有 PySide6。用同一个 Python 装：\n"
+              f"    {sys.executable} -m pip install -e '.[softbar]'\n"
+              "（命令行版用 `timeplanner rec main` / `rec stop` / `rec status`。）")
+        return 1
+    try:
+        from . import softbar
+    except ImportError as e:  # PySide6 is there but Qt failed to load: show the real reason
+        print(f"⚠️ PySide6 已安装，但加载 Qt 失败：{e}\n（Python：{sys.executable}）\n"
+              "macOS 版本较老时试试：pip install 'PySide6>=6.8,<6.9'")
+        return 1
+    if args.install or args.uninstall:
+        from . import autostart
+        print(autostart.install() if args.install else autostart.uninstall())
+        return 0
+    return softbar.run()
+
+
+def cmd_rec(args) -> int:
+    """Command-line twin of the softbar: start/switch, stop, or show the running activity."""
+    from .core import running
+    what = args.what
+    if what == "status":
+        print(running.status_text())
+        return 0
+    if what == "stop":
+        written = running.stop()
+        running.describe(written, " ".join(args.summary or []))   # `rec stop 干了啥` → the event's notes
+        print("\n".join(f"⏹ 已记 {e.line()}" + (f"\n   📝 {e.description}" if e.description else "")
+                        for e in written) or "（当前没有在记录）")
+        return 0
+    note = running.work_on_off_day(what)
+    if note:
+        print(f"💡 {note}（只是提醒，照样开始）")
+    if running.wants_wind_down(what):
+        print("💡 从工作直接切到玩：先 `timeplanner rec life 收尾` 10–15 分钟会更好收得住。")
+    r, written = running.start(what, " ".join(args.summary or []))
+    for e in written:
+        print(f"⏹ 已记 {e.line()}")
+    print(f"▶ 开始 [{r.bucket}] {r.summary}（{r.start:%H:%M}）")
+    return 0
+
+
 def cmd_tui(args) -> int:
     """Launch the interactive day dashboard (read-only). Textual is a soft dependency."""
     d = _date(args.date)
@@ -345,6 +393,12 @@ def main(argv: list[str] | None = None) -> int:
     ap_.add_argument("--lan", action="store_true", help="让同一 Wi-Fi 的手机也能打开")
     ap_.add_argument("--browser", action="store_true", help="用浏览器打开，不开独立窗口")
     ap_.add_argument("--port", type=int, default=8737)
+    sb = sub.add_parser("softbar", help="屏幕浮动条：一键切 bucket 软记录时间（需 PySide6）")
+    sb.add_argument("--install", action="store_true", help="装成 app + 登录自启（macOS / Windows）")
+    sb.add_argument("--uninstall", action="store_true", help="移除 --install 装的 app 和自启项")
+    rv = sub.add_parser("rec", help="命令行软记录：rec <bucket> [描述] 开始/切换 · rec stop [干了啥] · rec status")
+    rv.add_argument("what", choices=["main", "side", "life", "health", "fun", "stop", "status"])
+    rv.add_argument("summary", nargs="*", help="在干嘛（可选）；rec stop 后面跟的是干了啥，写进日历事件的描述")
 
     rc = sub.add_parser("reclassify", help="按描述重判 bucket、给记过的 Actual 事件重新上色")
     rc.add_argument("--date", help="YYYY-MM-DD，默认今天")
@@ -408,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         "observations": cmd_observations,
         "tui": cmd_tui,
         "app": cmd_app,
+        "softbar": cmd_softbar,
+        "rec": cmd_rec,
         "reclassify": cmd_reclassify,
         "cubox": cmd_cubox,
         "aw-export": cmd_aw_export,

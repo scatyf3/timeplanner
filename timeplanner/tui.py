@@ -2,7 +2,7 @@
 
 Layout:
     ┌───────────────── timeline plan/actual ─────────────────┐
-    │  ① Plan / ② Actual / ③ AW  共轴泳道（今天，横向铺满）  │
+    │  打算的 / 真过的  两条共轴泳道（今天，横向铺满）        │
     ├──────────────────────┬──────────────────────────────────┤
     │  表情栏（猫脸随状态变）│  today time breakdown（bucket 占比）│
     ├──────────────────────┴──────────────────────────────────┤
@@ -57,7 +57,7 @@ class Dashboard(App):
         self.rec_bucket = ""
         self.rec_summary = ""
         self.flash = ""                                # transient one-line note under the status
-        self._day_data = None                          # cached (plan, actual, observed); refetched on refresh only
+        self._day_data = None                          # cached (plan blocks, lived segs); refetched on refresh only
 
     def compose(self) -> ComposeResult:
         yield Static(id="timeline")
@@ -69,7 +69,7 @@ class Dashboard(App):
             yield Input(id="rec", placeholder="敲活动即可，自动归类（如：磕盐 / walk / L4D2）；前置 bucket 可覆盖 · Esc 取消")
 
     def on_mount(self) -> None:
-        self.query_one("#timeline", Static).border_title = "timeline plan/actual"
+        self.query_one("#timeline", Static).border_title = "打算的 / 真过的"
         self.query_one("#right", Static).border_title = "today time breakdown"
         self.query_one("#bottom").border_title = "🕐 clock · ▶ record activity"
         self.query_one("#rec", Input).can_focus = False  # don't let the input steal keys until armed with `s`
@@ -86,17 +86,17 @@ class Dashboard(App):
 
     def _render_timeline(self) -> None:
         if self._day_data is None:
-            self._day_data = render.collect_day(self.date)
+            self._day_data = render.collect_two(self.date)
         now = dt.datetime.now()
         show_now = self.date == now.date()               # cursor only makes sense when viewing today
         live = (self.rec_start, now, self.rec_bucket, self.rec_summary) if (self.rec_start and show_now) else None
         w = self.query_one("#timeline", Static).size.width or 100
         self.query_one("#timeline", Static).update(
-            render.day_timeline_renderable(self._day_data, width=w,
+            render.two_lane_renderable(self._day_data, width=w,
                                            now=now if show_now else None, live=live))
 
     def action_refresh_panels(self) -> None:
-        self._day_data = render.collect_day(self.date)   # refetch the day's events (network on gcal)
+        self._day_data = render.collect_two(self.date)   # refetch the day's events (network on gcal)
         self._render_timeline()
         self.query_one("#left", Static).update(render.expression_renderable(self.date))
         self.query_one("#right", Static).update(render.day_bars_renderable(self.date))

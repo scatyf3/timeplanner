@@ -12,7 +12,7 @@ import datetime as dt
 
 import unicodedata
 
-from .core import activitywatch, aw_sync, backend, gcal, notes, weather, weekly
+from .core import activitywatch, aw_sync, backend, gcal, notes, recovery, weather, weekly
 
 SLOT_MIN = 30                     # timeline row granularity
 _OBSERVED_HEX = "#8899a6"         # neutral gray for AW active spans (no bucket)
@@ -339,6 +339,103 @@ def day_timeline_renderable(data, width: int | None = None, now: dt.datetime | N
 
 
 # Status cat-face kaomoji by mood — a curated subset of github.com/melaniecebula/cat-ascii-faces.
+# ---- two lanes: 打算的 (template + calendar) / 真过的 (records, AW fill) ----
+
+def collect_two(date: dt.date):
+    """Fetch the two lanes once: (plan blocks, lived segments). Cache it; two_lane_renderable redraws from it."""
+    from .core import daytemplate, lived
+    return daytemplate.plan_for(date), lived.lived_for(date)
+
+
+def _pick(slot: dt.datetime, items: list, start=lambda x: x.start, end=lambda x: x.end):
+    """The item overlapping this slot the most, or None."""
+    s_end = slot + dt.timedelta(minutes=SLOT_MIN)
+    best, best_ov = None, 0.0
+    for it in items:
+        ov = (min(end(it), s_end) - max(start(it), slot)).total_seconds()
+        if ov > best_ov:
+            best, best_ov = it, ov
+    return best
+
+
+def _plan_hex(b) -> str:
+    if b.bucket:
+        return gcal.BUCKET_HEX.get(gcal.norm_bucket(b.bucket), _OBSERVED_HEX)
+    return b.color or "#e67c73"            # meeting / class: its own color, else a warm red so it stands out
+
+
+def two_lane_renderable(data, width: int | None = None, now: dt.datetime | None = None, live=None):
+    """打算的 / 真过的 on one shared axis, stretched to `width`. `data` = collect_two(date).
+
+    真过的: █ recorded · ▒ filled from ActivityWatch · · nothing (gray) · • work recorded while a game was in front.
+    `live` = (start, end, bucket, summary) draws the in-progress recording on top.
+    """
+    from rich import box
+    from rich.table import Table
+    from rich.text import Text
+    from .core import lived
+
+    plan, segs = data
+    segs = list(segs)
+    live_seg = None
+    if live:
+        ls, le, lb, lsum = live
+        b = gcal.norm_bucket(lb)
+        live_seg = lived.Seg(ls.astimezone(), le.astimezone(), "work" if b in ("main", "side") else b, lsum, "record")
+    now = now.astimezone() if now else None
+
+    starts = [x.start for x in plan + segs] + ([now] if now else [])
+    ends = [x.end for x in plan + segs] + ([now] if now else [])
+    if live_seg:
+        starts.append(live_seg.start)
+        ends.append(live_seg.end)
+    if not starts:
+        return Text("今天没有模板，也没有记录。", style="dim")
+
+    lo, hi = _floor_slot(min(starts)), _ceil_slot(max(ends))
+    slots, cur = [], lo
+    while cur < hi:
+        slots.append(cur)
+        cur += dt.timedelta(minutes=SLOT_MIN)
+    cell_w = max(1, min(8, (width - 12) // len(slots))) if width else 1
+
+    plan_bar = Text(no_wrap=True)
+    for sl in slots:
+        b = _pick(sl, plan)
+        plan_bar.append(("█" if b else "·") * cell_w, style=_plan_hex(b) if b else _EMPTY_HEX)
+
+    # one dot per flagged record, in the slot at its middle
+    dot_slots = {_floor_slot(sg.start + (sg.end - sg.start) / 2) for sg in segs if sg.dot}
+    fun_hex = weekly.bucket_hex("fun")
+    lived_bar = Text(no_wrap=True)
+    for sl in slots:
+        sl_end = sl + dt.timedelta(minutes=SLOT_MIN)
+        sg = live_seg if (live_seg and live_seg.start < sl_end and live_seg.end > sl) else _pick(sl, segs)
+        if sg is None:
+            lived_bar.append("·" * cell_w, style=_EMPTY_HEX)
+            continue
+        hexc = weekly.bucket_hex(sg.bucket)
+        ch = "█" if sg.source == "record" else "▒"
+        if sl in dot_slots and sg is not live_seg:
+            lived_bar.append("•", style=f"bold {fun_hex} on {hexc}")
+            lived_bar.append(ch * (cell_w - 1), style=hexc)
+        else:
+            lived_bar.append(ch * cell_w, style=hexc)
+
+    table = Table(box=box.SIMPLE_HEAD, padding=(0, 1), show_header=False)
+    table.add_column("", justify="right", style="dim", no_wrap=True)
+    table.add_column("", no_wrap=True)
+    table.add_row("", _hour_axis(slots, cell_w))
+    if now:
+        caret = _now_caret(slots, cell_w, now)
+        if caret is not None:
+            table.add_row(f"🕐{now:%H:%M}", caret)
+    table.add_row("打算的", plan_bar)
+    table.add_row("真过的", lived_bar)
+    table.add_row("", Text("█ 记录  ▒ 电脑补的  · 没记也没用电脑  • 记的工作，游戏开了 ≥20 分钟", style="dim"))
+    return table
+
+
 _CAT_FACES = {
     "sleepy": ["( =ω=)..nyaa", "₍ᵔ·͈༝·͈ᵔ₎", "(=ｘェｘ=)", "(＝ФᆽФ＝)"],
     "happy":  ["(=^･ω･^=)", "(=ↀωↀ=)✧", "ヽ(=^･ω･^=)丿", "ฅ(^ω^ฅ)"],
@@ -446,6 +543,8 @@ def render(date: dt.date) -> None:
     console.print(Markdown(notes.summary(date)))
     console.print()
     console.print(Markdown(weather.summary(date)))
+    console.print()
+    console.print(Markdown(recovery.summary(date)))
     console.print(Rule(style="dim"))
     console.print(_timeline_table(date, plan, actual, observed))
     console.print(_aw_breakdown(obs))

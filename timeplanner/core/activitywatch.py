@@ -159,6 +159,37 @@ def observe(date: dt.date | None = None) -> Observed:
     )
 
 
+Span = tuple[dt.datetime, dt.datetime]
+AppSpan = tuple[dt.datetime, dt.datetime, str, str]   # (start, end, app, title)
+
+
+def _span(e: dict) -> Span:
+    ts = dt.datetime.fromisoformat(e["timestamp"]).astimezone()   # AW stores UTC
+    return ts, ts + dt.timedelta(seconds=float(e.get("duration", 0)))
+
+
+def day_activity(date: dt.date | None = None) -> tuple[list[Span], list[AppSpan]] | None:
+    """Timed spans for `date`: (not-afk spans, foreground-window spans). None when AW is down.
+
+    Unlike observe(), which keeps only per-app totals, this keeps *when* each app was in front —
+    what the 「真过的」 lane needs to fill unrecorded time.
+    """
+    date = date or dt.date.today()
+    if not is_up():
+        return None
+    start, end = _day_range(date)
+    try:
+        buckets = _buckets()
+    except requests.RequestException:
+        return None
+    _, afk = _pick_bucket(buckets, "afkstatus", start, end)
+    _, win = _pick_bucket(buckets, "currentwindow", start, end)
+    active = [_span(e) for e in afk if e.get("data", {}).get("status") == "not-afk"]
+    apps = [(*_span(e), e.get("data", {}).get("app", "?"), e.get("data", {}).get("title", ""))
+            for e in win]
+    return active, apps
+
+
 def format_observed(obs: Observed) -> str:
     """Render an Observed (from local aw-server or a merged multi-host view) to text."""
     lines = [f"# 🖥️ ActivityWatch 观测 —— {obs.date:%Y-%m-%d}"]

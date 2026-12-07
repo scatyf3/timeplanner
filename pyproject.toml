@@ -19,6 +19,9 @@ agent = ["claude-agent-sdk>=0.1.0"]
 tui = ["textual>=0.60"]
 # `timeplanner app` 的独立窗口。不装就用浏览器打开。
 app = ["pywebview>=5.0"]
+# 浮动条 softbar（`timeplanner softbar`），Mac / Windows 通用。
+# 6.9+ 的 Qt 需要 macOS 14.4+；6.8 支持 Python 3.13，对系统版本要求最低。
+softbar = ["PySide6>=6.8,<6.9"]
 
 [project.scripts]
 timeplanner = "timeplanner.cli:main"
