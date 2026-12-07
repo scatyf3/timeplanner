@@ -123,6 +123,17 @@ class Server(unittest.TestCase):
         self.assertEqual([e.bucket for e in timeline.all_events("actual")], ["main", "fun"])
         self.assertEqual(self.call("POST", "/api/running", {"c": "nap"})[0].status, 400)
 
+    def test_tailnet_only(self):
+        self.assertTrue(app.tailnet_peer("127.0.0.1") and app.tailnet_peer("100.101.2.3"))
+        self.assertFalse(app.tailnet_peer("10.17.54.63") or app.tailnet_peer("100.128.0.1"))
+        srv = app.make_server("127.0.0.1", 0, only_tailnet=True)     # loopback still gets in
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+        c.request("GET", "/api/state", headers=self.cookie)
+        self.assertEqual(c.getresponse().status, 200)
+
     def test_bad_input(self):
         self.assertEqual(self.call("GET", "/api/day?date=x")[0].status, 400)
         self.assertEqual(self.call("POST", "/api/record", {"s": "x"})[0].status, 400)

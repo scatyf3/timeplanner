@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hmac
+import ipaddress
 import http.client
 import json
 import re
@@ -204,8 +205,36 @@ def split(text: str) -> list[dict]:
     return tasks
 
 
+TAILNET = ipaddress.ip_network("100.64.0.0/10")    # Tailscale hands out addresses from this range
+
+
+def tailnet_peer(ip: str) -> bool:
+    a = ipaddress.ip_address(ip)
+    return a.is_loopback or a in TAILNET
+
+
+def tailscale_ip() -> str | None:
+    """This Mac's Tailscale address, or None when Tailscale is not up."""
+    import subprocess
+    try:
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return next((ip for ip in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+                 if ipaddress.ip_address(ip) in TAILNET), None)
+
+
+def phone_link(port: int = 8737) -> str:
+    """What to open on the phone (with --tailscale). The link is the key: anyone holding it can get in."""
+    ip = tailscale_ip()
+    if not ip:
+        return ("Tailscale 没连上：Mac 和 iPhone 都装 Tailscale、登同一个账号、打开它，再跑 timeplanner app --link。")
+    return f"http://{ip}:{port}/?k={app_state.token()}"
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
+    only_tailnet = False
 
     def log_message(self, *a):  # quiet, and the token never reaches a log
         pass
@@ -228,6 +257,10 @@ class Handler(BaseHTTPRequestHandler):
     def _same(self, value: str) -> bool:
         return hmac.compare_digest(value.encode(), self.token.encode())
 
+    def _peer_ok(self) -> bool:
+        """--tailscale: only this Mac and devices on your tailnet may connect (not the rest of the Wi-Fi)."""
+        return not self.only_tailnet or tailnet_peer(self.client_address[0])
+
     def _allowed(self) -> bool:
         try:
             c = SimpleCookie(self.headers.get("Cookie", "")).get("tp")
@@ -236,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
         return bool(c) and self._same(c.value)
 
     def do_GET(self):
+        if not self._peer_ok():
+            return self._send(403, b"", "text/plain")
         url = urlsplit(self.path)
         q = parse_qs(url.query)
         if "k" in q and url.path == "/" and self._same(q["k"][0]):
@@ -267,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "没有这个地址"}, 404)
 
     def do_POST(self):
+        if not self._peer_ok():
+            return self._send(403, b"", "text/plain")
         # JSON content type forces a CORS preflight, which this server never answers.
         if not self._allowed() or self.headers.get_content_type() != "application/json":
             return self._json({"error": "没有权限"}, 403)
@@ -296,8 +333,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "没有这个地址"}, 404)
 
 
-def make_server(host: str, port: int) -> ThreadingHTTPServer:
-    handler = type("H", (Handler,), {"token": app_state.token()})
+def make_server(host: str, port: int, only_tailnet: bool = False) -> ThreadingHTTPServer:
+    handler = type("H", (Handler,), {"token": app_state.token(), "only_tailnet": only_tailnet})
     srv = ThreadingHTTPServer((host, port), handler)
     srv.daemon_threads = True
     return srv
@@ -352,11 +389,12 @@ def _start_bar() -> None:
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def run(port: int = 8737, lan: bool = False, browser: bool = False, bar: bool = True) -> int:
+def run(port: int = 8737, lan: bool = False, browser: bool = False, bar: bool = True,
+        tailscale: bool = False) -> int:
     if bar:
         _start_bar()
     try:
-        srv = make_server("0.0.0.0" if lan else "127.0.0.1", port)
+        srv = make_server("0.0.0.0" if lan or tailscale else "127.0.0.1", port, only_tailnet=tailscale and not lan)
     except OSError as e:
         if _ours(port) and not lan:
             # Already running (e.g. opened again from the Dock): just open another window onto it.
@@ -370,6 +408,9 @@ def run(port: int = 8737, lan: bool = False, browser: bool = False, bar: bool = 
         print(f"⚠️  端口 {port} 用不了（{e}）。可能已经开着一个，或换一个：timeplanner app --port {port + 1}")
         return 1
     url = f"http://127.0.0.1:{port}/?k={srv.RequestHandlerClass.token}"
+    if tailscale and not lan:
+        print(f"📱 手机打开（走 Tailscale，加密；手机上 Tailscale 要开着）：\n   {phone_link(port)}\n"
+              "   链接就是钥匙，别发给别人。Safari 里「分享 → 添加到主屏幕」就像 app 一样。")
     if lan:
         print(f"📱 手机打开（同一个 Wi-Fi）：\n   http://{_lan_ip()}:{port}/?k={srv.RequestHandlerClass.token}\n"
               "   链接就是钥匙，别发给别人。Safari 里「分享 → 添加到主屏幕」就像 app 一样。")
