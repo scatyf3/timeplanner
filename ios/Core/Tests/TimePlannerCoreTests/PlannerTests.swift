@@ -76,7 +76,7 @@ final class PlannerTests: XCTestCase {
         var p2: JSONObject = ["day": .string("2026-12-07"), "done": .object(["a": .number(3)])]
         let b2 = p2; p2["done"] = .object(["a": .number(4)])
         let m2: JSONObject = ["day": .string("2026-12-08"), "done": .object([:])]
-        Sync.pull(&p2, base: b2, remote: m2, today: "2026-12-08")
+        _ = Sync.pull(&p2, base: b2, remote: m2, today: "2026-12-08")
         XCTAssertEqual(p2["done"], .object([:]), "new day on the Mac wins for day fields")
 
     }
