@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .core import app_state, aw_spans, backend, gcal, weekly
+from .core import app_state, aw_spans, backend, daytemplate, gcal, weekly
 
 WEB = Path(__file__).parent / "web"
 DAY_STARTS = dt.time(4)          # 4 am: playing until 1 am still belongs to the day before
@@ -101,6 +101,48 @@ def computer_day(date: dt.date) -> list[dict]:
     lo, hi = _window(date)
     return [{"s": max(s, lo).isoformat(), "e": min(e, hi).isoformat(), "c": c}
             for s, e, c in _days(date, aw_spans.all_spans) if s < hi and e > lo]
+
+
+_tpl_lock = threading.Lock()
+KINDS = ("weekday", "saturday", "sunday")
+
+
+def _minutes(hhmm: str) -> int:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return h * 60 + m
+
+
+def template_day(date: dt.date) -> dict:
+    """The day's template from templates/day-templates.json (the TUI's 「打算的」), minutes from 0:00."""
+    kind = daytemplate._kind(date)
+    rows = daytemplate.load_templates().get(kind, [])
+    return {"kind": kind, "tpl": [{"s": _minutes(a), "e": _minutes(b), "c": "work" if k in ("main", "side") else k,
+                                   "b": k, "t": t} for a, b, k, t in rows]}
+
+
+def save_template(body: dict) -> None:
+    """Replace one kind's rows in day-templates.json; the other kinds and the note stay as they are."""
+    kind, rows = body["kind"], body["rows"]
+    if kind not in KINDS or not isinstance(rows, list) or len(rows) > 40:
+        raise ValueError("模板格式不对")
+    out = []
+    for r in rows:
+        s, e, c, t = int(r["s"]), int(r["e"]), str(r["c"]), str(r.get("t") or "")[:60]
+        if not 0 <= s < e <= 30 * 60 or c not in BUCKETS:
+            raise ValueError("模板里有一块时间或类别不对")
+        b = r.get("b") if c == "work" and r.get("b") in ("main", "side") else BUCKETS[c]
+        out.append([f"{s // 60:02d}:{s % 60:02d}", f"{e // 60:02d}:{e % 60:02d}", b, t])
+    out.sort()
+    with _tpl_lock:
+        doc = daytemplate.load_templates()
+        doc[kind] = out
+        dump = lambda v: json.dumps(v, ensure_ascii=False)  # noqa: E731
+        parts = [f"  {dump(k)}: " + ("[\n" + ",\n".join(f"    {dump(x)}" for x in v) + "\n  ]" if k in KINDS else dump(v))
+                 for k, v in doc.items()]
+        path = daytemplate.TEMPLATE_PATH
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8")
+        tmp.replace(path)
 
 
 def record(item: dict) -> None:
@@ -197,7 +239,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"rev": doc["rev"]} if q.get("rev") == [str(doc["rev"])] else doc)
             if url.path == "/api/day":
                 d = dt.date.fromisoformat(q["date"][0])
-                return self._json({**calendar_day(d), "pc": computer_day(d)})
+                try:
+                    tpl = template_day(d)
+                except Exception as e:  # noqa: BLE001 — a broken template must not hide the calendar
+                    tpl = {"kind": daytemplate._kind(d), "tpl": None, "tplErr": f"读 day-templates.json 出错：{e}"}
+                return self._json({**calendar_day(d), "pc": computer_day(d), **tpl})
         except (KeyError, ValueError) as e:
             return self._json({"error": str(e)}, 400)
         self._json({"error": "没有这个地址"}, 404)
@@ -217,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"rev": app_state.patch(body)})
             if self.path == "/api/record":
                 record(body)
+                return self._json({"ok": True})
+            if self.path == "/api/template":
+                save_template(body)
                 return self._json({"ok": True})
             if self.path == "/api/split":
                 return self._json({"tasks": split(str(body["text"]))})

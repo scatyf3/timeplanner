@@ -12,7 +12,7 @@ from unittest import mock
 
 from timeplanner import app
 from timeplanner.config import config
-from timeplanner.core import app_state, aw_spans, timeline
+from timeplanner.core import app_state, aw_spans, daytemplate, timeline
 
 
 def ev(start, minutes, **data):
@@ -51,6 +51,11 @@ class Server(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         app.calendar_day.clear()
+        tpl = Path(tmp.name) / "day-templates.json"
+        tpl.write_text(daytemplate.TEMPLATE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+        p = mock.patch.object(daytemplate, "TEMPLATE_PATH", tpl)
+        p.start()
+        self.addCleanup(p.stop)
         self.srv = app.make_server("127.0.0.1", 0)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.srv.server_close)
@@ -88,6 +93,22 @@ class Server(unittest.TestCase):
         self.assertEqual(timeline.all_events("actual")[0].bucket, "fun")
         self.assertEqual([x["t"] for x in self.call("GET", "/api/day?date=2026-12-07")[1]["rec"]], ["玩"])
         self.assertEqual(self.call("GET", "/api/day?date=2026-12-08")[1]["rec"], [])
+
+    def test_template_from_file_and_back(self):
+        d = self.call("GET", "/api/day?date=2026-12-07")[1]          # a Monday
+        self.assertEqual(d["kind"], "weekday")
+        work = [x for x in d["tpl"] if x["c"] == "work"]
+        self.assertTrue(work and all(x["b"] in ("main", "side") for x in work))
+        rows = d["tpl"] + [{"s": 24 * 60, "e": 24 * 60 + 30, "c": "health", "t": "拉伸"}]
+        self.assertEqual(self.call("POST", "/api/template", {"kind": "weekday", "rows": rows})[0].status, 200)
+        back = self.call("GET", "/api/day?date=2026-12-08")[1]["tpl"]
+        self.assertEqual(back[-1], {"s": 1440, "e": 1470, "c": "health", "b": "health", "t": "拉伸"})
+        self.assertEqual([x["t"] for x in back[:-1]], [x["t"] for x in sorted(d["tpl"], key=lambda x: x["s"])])
+        self.assertIn('"24:00", "24:30", "health", "拉伸"', daytemplate.TEMPLATE_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(len(daytemplate.template_blocks(dt.date(2026, 12, 13))), 5)   # Sunday untouched
+        bad = [{"s": 600, "e": 500, "c": "work"}]
+        self.assertEqual(self.call("POST", "/api/template", {"kind": "weekday", "rows": bad})[0].status, 400)
+        self.assertEqual(self.call("POST", "/api/template", {"kind": "monday", "rows": []})[0].status, 400)
 
     def test_bad_input(self):
         self.assertEqual(self.call("GET", "/api/day?date=x")[0].status, 400)
