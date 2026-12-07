@@ -69,14 +69,38 @@ def _cut(blocks: list[Block], s: dt.datetime, e: dt.datetime) -> list[Block]:
     return out
 
 
-def _calendar_events(date: dt.date) -> list:
-    """Meetings / classes from the reference calendars. Never fatal: no config or no network → []."""
-    if not config.gcal_ref_ids:
+DAY_STARTS = dt.time(4)   # playing until 1 am still belongs to the day before
+
+
+def logical_date(now: dt.datetime | None = None) -> dt.date:
+    """The day `now` belongs to: before 4 am it is still the previous day."""
+    now = now or dt.datetime.now().astimezone()
+    return (now - dt.timedelta(hours=DAY_STARTS.hour)).date()
+
+
+def meetings(date: dt.date) -> list:
+    """Meetings and classes of the day `date` (4:00 → 4:00 next morning): every subscribed reference
+    calendar, plus events other people put on the Plan calendar. The one source for the TUI, the softbar and
+    the 下一站 app. Raises on calendar trouble; [] when Google Calendar is not set up."""
+    from . import gcal
+    if not gcal.is_configured():
         return []
+    lo = dt.datetime.combine(date, DAY_STARTS).astimezone()
+    hi = lo + dt.timedelta(days=1)
+    seen = {}
+    for d in (date, date + dt.timedelta(days=1)):
+        evs = gcal.list_ref_events(d) + [e for e in gcal.list_events(d, "plan") if e.external]
+        for e in evs:
+            if not e.all_day and e.start.astimezone() < hi and e.end.astimezone() > lo:
+                seen[(e.summary, e.start, e.end)] = e     # several calendars / days can repeat an event
+    return sorted(seen.values(), key=lambda e: e.start)
+
+
+def _calendar_events(date: dt.date) -> list:
+    """meetings(), but never fatal: no config or no network → [] (the template alone is still a usable plan)."""
     try:
-        from . import gcal
-        return [e for e in gcal.list_ref_events(date) if not e.all_day]
-    except Exception:  # noqa: BLE001 — the template alone is still a usable plan
+        return meetings(date)
+    except Exception:  # noqa: BLE001
         return []
 
 

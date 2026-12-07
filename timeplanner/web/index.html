@@ -182,9 +182,10 @@ function stepsOf(b){
 }
 const LIST=['酸奶','面包','鸡蛋','香蕉','牛奶','水果','蔬菜','肉','速冻饺子','米或面','纸巾','垃圾袋','洗衣液','洗洁精','牙膏'];
 const READY=['投 1 个岗','刷 1 道题','回最急的那条消息'], TILL=['23:30','0:00','0:30','1:00'];
-const blank=()=>({day:'',done:{},over:null,since:0,later:false,late:'',till:'0:30',list:LIST.map(t=>({t,need:false})),todos:[],log:{},run:null});
+const blank=()=>({day:'',done:{},over:null,since:0,later:false,late:'',till:'0:30',list:LIST.map(t=>({t,need:false})),todos:[],log:{}});
 let view='now', meets=null, rec=null, pc=[], S=blank(), base=null, busy=false, again=false, tiny=false, openK=null;
-let T={day:'',kind:'',rows:[]}; // 当天的模板，来自 templates/day-templates.json；断网时用上次的
+let T={day:'',kind:'',rows:[]}, run=null; // run：正在记的那段，和浮条共用 data/running.json
+ // 当天的模板，来自 templates/day-templates.json；断网时用上次的
 try{const x=JSON.parse(localStorage.getItem(KEY));if(x?.S){S={...blank(),...x.S};base=x.base}}catch{}
 try{const x=JSON.parse(localStorage.getItem(TKEY));if(Array.isArray(x?.rows))T=x}catch{}
 
@@ -396,7 +397,7 @@ function plan(){ // 打算的 = 模板 + 日历里的会盖在上面
 }
 function actual(){
  const g=rec||[],l=(S.log[S.day]||[]).map(x=>({...x,src:x})).filter(x=>x.e-x.s>=5&&!(x.p&&rec)&&!g.some(y=>Math.min(x.e,y.e)-Math.max(x.s,y.s)>(x.e-x.s)/2));
- const r=S.run&&S.run.day===S.day?[{...S.run,e:Math.max(mm(Date.now()),S.run.s+1),run:1}]:[];
+ const r=run?[{...run,s:Math.max(run.s,mm(d0())),e:Math.max(mm(Date.now()),run.s+1),run:1}]:[];
  const out=[...g,...l,...r];
  for(const x of out)if(x.c==='work')x.play=pc.reduce((q,y)=>q+(y.c==='fun'?Math.max(0,Math.min(x.e,y.e)-Math.max(x.s,y.s)):0),0);
  for(const y of pc){ // 没记的空档用电脑活动补
@@ -411,13 +412,13 @@ function put(c,t,s,e,auto){
  if(auto&&z&&z.auto&&!z.p&&z.c===c&&z.t===t&&s-z.e<12)z.e=Math.max(z.e,e);else L.push({id:uid(),c,t,s,e,auto:!!auto});
 }
 function logStep(b,s){
- if(['first','till'].includes(s.k)||/早饭还有|缺什么|睡觉/.test(s.t)||S.run)return;
+ if(['first','till'].includes(s.k)||/早饭还有|缺什么|睡觉/.test(s.t)||run)return;
  const [c,t]=/玩/.test(s.t)?['fun','玩']:/溜达/.test(s.t)?['health','溜达']:/洗澡/.test(s.t)?['health','洗澡']:/采购|补货|冰箱/.test(s.t)?['life','采购']:[b.c,b.t||CAT[b.c][0]];
  const now=Date.now(),max=s.m?s.m*18e4+6e5:10*36e5,from=now-Math.min(now-S.since,max);
  if(now-from>3e4)put(c,t,mm(from),mm(now),true);
 }
 function logBlock(b){ // 整块做完：从这块开始（或上一件做完）算到现在
- if(S.run)return;
+ if(run)return;
  const now=Date.now(),from=Math.max(S.since,d0().getTime()+b.s*6e4);
  if(now-from>3e4)put(b.c,nm(b),mm(from),mm(now),true);
 }
@@ -428,8 +429,8 @@ function drawDay(){
  const w=a.filter(x=>x.c==='work').reduce((q,x)=>q+x.e-x.s,0);
  $('dayP').textContent=(c?nm(c)+'。':'')+(w?`今天已经工作 ${w>=60?Math.floor(w/60)+' 小时 ':''}${w%60} 分钟。`:'');
  const R=$('rec');R.replaceChildren();
- if(S.run&&S.run.day===S.day)R.append(btn('plain',`停：${name(S.run)}，${hm(S.run.s)} 开始`,()=>{const r=S.run;S.run=null;if(n-r.s>=1)put(r.c,name(r),r.s,mm(Date.now()));save();drawDay()}));
- else Object.keys(CAT).forEach(k=>R.append(btn(k,k==='health'?'开始锻炼':'开始'+CAT[k][0],()=>{S.run={c:k,t:k==='work'?todo()[0]?.t||'工作':k==='health'?'锻炼':CAT[k][0],s:mm(Date.now()),day:S.day};save();drawDay()})));
+ if(run)R.append(btn('plain',`停：${run.t}，${hm(run.s)} 开始`,()=>setRun({stop:true})));
+ else Object.keys(CAT).forEach(k=>R.append(btn(k,k==='health'?'开始锻炼':'开始'+CAT[k][0],()=>setRun({c:k,t:k==='work'?todo()[0]?.t||'工作':k==='health'?'锻炼':CAT[k][0]}))));
  const all=[...p,...a],lo=Math.floor(Math.min(9*60,n,...all.map(x=>x.s))/60)*60,hi=Math.ceil(Math.max(25*60,...all.map(x=>x.e))/60)*60,H=hi-lo;
  const ax=el('div');ax.style.cssText=`position:relative;height:${H}px`;
  const lane=xs=>{const l=el('div','lane');l.style.height=H+'px';
@@ -495,11 +496,18 @@ $('pushCal').onclick=async()=>{
  catch(e){msg=`存了 ${n} 条就停了：${e.message} 最后一条可能已经存进去，先看一眼再重试。`}
  b.disabled=false;await loadDay();drawDay();$('cal').textContent=msg;
 };
+// 开始/停：和浮条、timeplanner rec 是同一段记录，停下就直接进 Time record
+const takeRun=r=>{const x=r&&{...r,s:mm(r.s)};if(J(x)!==J(run)){run=x;if(!typing())paint()}};
+async function setRun(body){
+ try{const j=await api('/api/running',body);takeRun(j.run);if(j.written)await loadDay();$('cal').textContent=body.stop?'记好了，已经进 Time record。':''}
+ catch(e){$('cal').textContent=`没记上：${e.message}`}
+}
+const pollRun=()=>api('/api/running').then(j=>takeRun(j.run)).catch(()=>{});
 let last='';
-const poll=setInterval(()=>{if(!document.hidden){sync();if(last!==S.day){last=S.day;meets=rec=null;pc=[];loadDay()}}},4e3);
+const poll=setInterval(()=>{if(!document.hidden){sync();pollRun();if(last!==S.day){last=S.day;meets=rec=null;pc=[];loadDay()}}},4e3);
 const slow=setInterval(()=>{if(!document.hidden)loadDay()},6e4);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){sync();loadDay()}});
-last=S.day;sync();loadDay();
+last=S.day;sync();loadDay();pollRun();
 }
 </script>
 </body></html>

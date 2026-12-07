@@ -110,6 +110,19 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/template", {"kind": "weekday", "rows": bad})[0].status, 400)
         self.assertEqual(self.call("POST", "/api/template", {"kind": "monday", "rows": []})[0].status, 400)
 
+    def test_running_is_shared_with_the_softbar(self):
+        from timeplanner.core import running
+        self.assertEqual(self.call("GET", "/api/running")[1], {"run": None})
+        r = self.call("POST", "/api/running", {"c": "work", "t": "改 app"})[1]
+        self.assertEqual((r["run"]["c"], r["run"]["t"], r["written"]), ("work", "改 app", 0))
+        self.assertEqual((running.current().bucket, running.current().summary), ("main", "改 app"))
+        running.start("fun", "玩")                                   # the softbar switches
+        self.assertEqual(self.call("GET", "/api/running")[1]["run"]["c"], "fun")
+        r = self.call("POST", "/api/running", {"stop": True})[1]
+        self.assertEqual((r["run"], r["written"]), (None, 1))
+        self.assertEqual([e.bucket for e in timeline.all_events("actual")], ["main", "fun"])
+        self.assertEqual(self.call("POST", "/api/running", {"c": "nap"})[0].status, 400)
+
     def test_bad_input(self):
         self.assertEqual(self.call("GET", "/api/day?date=x")[0].status, 400)
         self.assertEqual(self.call("POST", "/api/record", {"s": "x"})[0].status, 400)

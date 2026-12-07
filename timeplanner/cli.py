@@ -292,7 +292,7 @@ def cmd_tui(args) -> int:
 def cmd_app(args) -> int:
     """Open the day app: a window on this machine, plus a page for the phone with --lan."""
     from . import app
-    return app.run(port=args.port, lan=args.lan, browser=args.browser)
+    return app.run(port=args.port, lan=args.lan, browser=args.browser, bar=not args.no_bar)
 
 
 def cmd_observations(args) -> int:
@@ -393,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     ap_.add_argument("--lan", action="store_true", help="让同一 Wi-Fi 的手机也能打开")
     ap_.add_argument("--browser", action="store_true", help="用浏览器打开，不开独立窗口")
     ap_.add_argument("--port", type=int, default=8737)
+    ap_.add_argument("--no-bar", action="store_true", help="不顺带打开浮条")
     sb = sub.add_parser("softbar", help="屏幕浮动条：一键切 bucket 软记录时间（需 PySide6）")
     sb.add_argument("--install", action="store_true", help="装成 app + 登录自启（macOS / Windows）")
     sb.add_argument("--uninstall", action="store_true", help="移除 --install 装的 app 和自启项")

@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from dataclasses import dataclass
 
 from ..config import config
-from . import backend, recovery
+from . import backend, daytemplate, recovery
 from .gcal import BUCKETS, Event, norm_bucket
 
 MIN_SEGMENT = dt.timedelta(minutes=1)
@@ -197,14 +198,32 @@ def work_on_off_day(new_bucket: str, date: dt.date | None = None,
     return None
 
 
+LIST_LABEL = re.compile(r"清单|接着做|任务")     # a template work block whose content is the to-do list's first item
+
+
+def _first_todo() -> str:
+    """First open to-do in the 下一站 app (data/app.json), or ""."""
+    try:
+        from . import app_state
+        return next((t["t"] for t in app_state.load()["state"].get("todos", []) if not t.get("done")), "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def plan_now(date: dt.date | None = None, now: dt.datetime | None = None) -> tuple[Event | None, Event | None]:
-    """(the Plan block covering now, the next Plan block today). Never raises."""
-    date = date or dt.date.today()
+    """(the block covering now, the next block) on the same timeline as the 下一站 app and the TUI:
+    templates/day-templates.json + calendar meetings, a list-type work block named after the first to-do.
+    Never raises."""
     now = now or _now()
     try:
-        evs = [e for e in backend.list_events(date, "plan") if not e.all_day]
-    except Exception:  # noqa: BLE001 — no OAuth / offline → the bar just shows less
+        blocks = daytemplate.plan_for(date or daytemplate.logical_date(now))
+    except Exception:  # noqa: BLE001 — broken template → the bar just shows less
         return None, None
+    first = _first_todo()
+
+    def label(b) -> str:
+        return first if first and b.bucket in ("main", "side") and LIST_LABEL.search(b.label) else b.label
+    evs = [Event(summary=label(b), start=b.start, end=b.end, bucket=b.bucket) for b in blocks]
     cur = next((e for e in evs if e.start <= now < e.end), None)
     nxt = next((e for e in evs if e.start > now), None)
     return cur, nxt

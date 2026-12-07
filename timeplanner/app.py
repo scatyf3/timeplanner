@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .core import app_state, aw_spans, backend, daytemplate, gcal, weekly
+from .core import app_state, aw_spans, backend, daytemplate, gcal, running, weekly
 
 WEB = Path(__file__).parent / "web"
 DAY_STARTS = dt.time(4)          # 4 am: playing until 1 am still belongs to the day before
@@ -81,9 +81,8 @@ def calendar_day(date: dt.date) -> dict:
 
     if gcal.is_configured():
         try:
-            meets = _days(date, gcal.list_ref_events)
-            meets += [e for e in _days(date, lambda d: gcal.list_events(d, "plan")) if e.external]
-            out["meets"] = [{"s": e.start.isoformat(), "e": e.end.isoformat(), "t": e.summary} for e in keep(meets)]
+            out["meets"] = [{"s": e.start.isoformat(), "e": e.end.isoformat(), "t": e.summary}
+                            for e in daytemplate.meetings(date)]
         except Exception as e:  # noqa: BLE001 — calendar trouble must not take the app down
             out["note"] = f"读会议出错：{e}"
     else:
@@ -144,6 +143,22 @@ def save_template(body: dict) -> None:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8")
         tmp.replace(path)
+
+
+def running_now() -> dict | None:
+    """What the softbar / `timeplanner rec` / this app is recording right now (data/running.json)."""
+    r = running.current()
+    return r and {"c": "work" if r.bucket in ("main", "side") else r.bucket, "t": r.summary, "s": r.start.isoformat()}
+
+
+def set_running(body: dict) -> dict:
+    """Start (c, t) or stop ({"stop": true}) the shared recording; finished segments go straight to ②Actual."""
+    if body.get("stop"):
+        written = running.stop()
+    else:
+        _, written = running.start(BUCKETS[body["c"]], str(body.get("t") or "")[:200])
+    calendar_day.clear()
+    return {"run": running_now(), "written": len(written)}
 
 
 def record(item: dict) -> None:
@@ -238,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/state":
                 doc = app_state.load()
                 return self._json({"rev": doc["rev"]} if q.get("rev") == [str(doc["rev"])] else doc)
+            if url.path == "/api/running":
+                return self._json({"run": running_now()})
             if url.path == "/api/day":
                 d = dt.date.fromisoformat(q["date"][0])
                 try:
@@ -265,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/record":
                 record(body)
                 return self._json({"ok": True})
+            if self.path == "/api/running":
+                return self._json(set_running(body))
             if self.path == "/api/template":
                 save_template(body)
                 return self._json({"ok": True})
@@ -320,7 +339,22 @@ def _open_window(url: str) -> None:
     webview.start(_dock_icon, private_mode=False)
 
 
-def run(port: int = 8737, lan: bool = False, browser: bool = False) -> int:
+def _start_bar() -> None:
+    """Bring up the floating softbar next to the app. It is its own process (Qt), so closing the app leaves it
+    running; a second start just calls the running bar back on screen."""
+    import importlib.util
+    import subprocess
+    import sys
+    if importlib.util.find_spec("PySide6") is None:
+        print("（没装浮条：pip install -e '.[softbar]'）")
+        return
+    subprocess.Popen([sys.executable, "-m", "timeplanner.cli", "softbar"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def run(port: int = 8737, lan: bool = False, browser: bool = False, bar: bool = True) -> int:
+    if bar:
+        _start_bar()
     try:
         srv = make_server("0.0.0.0" if lan else "127.0.0.1", port)
     except OSError as e:
