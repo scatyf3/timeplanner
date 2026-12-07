@@ -214,15 +214,25 @@ const lday=()=>new Date(Date.now()-4*36e5); // 凌晨 4 点才换天
 const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 function roll(){const k=key(lday());if(S.day!==k){S.day=k;S.done={};S.over=null;S.later=false;S.subs=[];S.since=Date.now();for(const d of Object.keys(S.log).sort().slice(0,-35))delete S.log[d]}}
 const steps=f=>F[f].s(lday()), at=f=>S.done[f]||0, fin=f=>at(f)>=steps(f).length;
+// 跟着「今天」的打算走：第一个正经工作块之前是早上，最后一个之后是晚上
+const big=x=>x.c==='work'&&(x.e-x.s>=60||/上课/.test(x.t)); // mock 那种小块算早上
+const tplNow=()=>[...S.tpl[tkey()]].sort((a,b)=>a.s-b.s);
 function auto(){
- const h=new Date().getHours(),d=lday(),w=d.getDay(),term=key(d)<=TERM_END;
- if(h<4)return'evening';
- if(w===0||w===6)return h>=20?'evening':w===6?'out':'home';
- if(h>=18)return'evening';
- if(h>=13)return w===4&&term?'thu':'work';
- if(fin('morning')||fin('short')||fin('class'))return'work';
- const m=w===5&&term?'class':'morning';
- return at(m)?m:h>=(m==='class'?10:11)?'short':m;
+ const n=mm(Date.now()),w=lday().getDay(),t=tplNow(),ws=t.filter(big);
+ if(n>=24*60)return'evening';
+ if(w===0||w===6){const z=t.at(-1);return z&&z.s>=17*60&&n>=z.s?'evening':w===6?'out':'home'}
+ if(!ws.length)return n>=18*60?'evening':'work';
+ if(n>=ws.at(-1).e)return'evening';
+ if(n<ws[0].e&&!fin('morning')&&!fin('short')&&!fin('class')){
+  const m=/上课/.test(ws[0].t)?'class':'morning';
+  return at(m)||n<ws[0].s+(m==='class'?120:0)?m:'short';
+ }
+ const nx=ws.find(x=>x.e>n);
+ return nx&&nx!==ws[0]&&/上课/.test(nx.t)?'thu':'work';
+}
+function lineText(){ // 顶上那行：流程名 + 时间线上现在这一块
+ const n=mm(Date.now()),b=plan().find(x=>x.s<=n&&x.e>n);
+ return F[open].n+(b?` · ${b.meet?'开会：'+b.t:b.t||CAT[b.c]?.[0]||''} 到 ${hm(b.e)}`:'');
 }
 const cur=()=>{const a=auto();if(S.over&&S.over.slot!==a)S.over=null;return S.over&&F[S.over.f]?S.over.f:a};
 // ---- 同步：只传改过的字段；先拉后推 ----
@@ -275,7 +285,7 @@ function allUI(ol,close){
 function render(){
  roll();
  const f=cur(),L=F[f],ss=steps(f),n=at(f),s=ss[n],X=$('extra');
- open=f;theme();$('line').textContent=L.n;X.replaceChildren();
+ open=f;theme();$('line').textContent=lineText();X.replaceChildren();
  $('count').textContent=s?`${n+1} / ${ss.length}`:'到站';
  $('rail').innerHTML=ss.map((_,i)=>(i?`<i class="${i<=n?'d':''}"></i>`:'')+`<b class="${i<n?'d':i===n?'c':''}"></b>`).join('');
  allUI($('sideAll'));
@@ -330,7 +340,7 @@ $('openAll').onclick=()=>dlg('全部步骤',b=>{const o=el('ol','all');b.append(
 $('openFlow').onclick=()=>dlg('换流程',b=>{const o=el('ol','all');Object.keys(F).forEach(f=>{const li=el('li'),x=btn(f===cur()?'now':'','',()=>{change(f);$('dlg').close()});x.append(el('span','',F[f].n),el('em','',steps(f).length+' 步'));li.append(x);o.append(li)});b.append(o)});
 $('openList').onclick=()=>dlg('购物清单：亮着的要买',b=>{const x=el('div');b.append(x);listUI(x,true)});
 const typing=()=>document.activeElement?.tagName==='INPUT'||$('dlg').open;
-const timer=setInterval(()=>{const c=S.day!==key(lday())||cur()!==open;if(c&&!typing())render();else tick();if(view==='today'&&!typing()&&Date.now()-drawn>3e4)drawDay()},1000);
+const timer=setInterval(()=>{const c=S.day!==key(lday())||cur()!==open;if(c&&!typing())render();else{tick();$('line').textContent=lineText()}if(view==='today'&&!typing()&&Date.now()-drawn>3e4)drawDay()},1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!typing()){render();paint()}});
 
 // ---- 清单 ----
@@ -390,7 +400,7 @@ function meetHint(){
 }
 function plan(){
  let p=S.tpl[tkey()].map(x=>({...x,src:x}));
- for(const m of meets||[]){p=p.flatMap(x=>m.e<=x.s||m.s>=x.e?[x]:[{...x,e:m.s},{...x,s:m.e}].filter(y=>y.e-y.s>=5));p.push({...m,c:'work'})}
+ for(const m of meets||[]){p=p.flatMap(x=>m.e<=x.s||m.s>=x.e?[x]:[{...x,e:m.s},{...x,s:m.e}].filter(y=>y.e-y.s>=5));p.push({...m,c:'work',meet:1})}
  return p.sort((a,b)=>a.s-b.s);
 }
 function actual(){
