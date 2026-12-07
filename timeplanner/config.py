@@ -50,6 +50,9 @@ class Config:
     # case-insensitive. Applied on the timeplanner side, so snapshots stay faithful.
     aw_ignore_apps: set = field(default_factory=lambda: {
         s.strip().lower() for s in _get("TIMEPLANNER_AW_IGNORE_APPS", "loginwindow").split(",") if s.strip()})
+    # extra game apps counted as 玩 in the 「真过的」 lane (classify.FUN_APPS has the defaults).
+    fun_apps: set = field(default_factory=lambda: {
+        s.strip().lower() for s in _get("TIMEPLANNER_FUN_APPS").split(",") if s.strip()})
 
     lat: float = field(default_factory=lambda: float(_get("TIMEPLANNER_LAT", "40.7291")))
     lon: float = field(default_factory=lambda: float(_get("TIMEPLANNER_LON", "-73.9965")))

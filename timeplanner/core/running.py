@@ -180,13 +180,14 @@ def wants_wind_down(new_bucket: str) -> bool:
 
 
 def work_on_off_day(new_bucket: str, date: dt.date | None = None,
-                    now: dt.datetime | None = None) -> str | None:
-    """A gentle note when starting main/side on a rest/off stretch; None when nothing to say."""
+                    now: dt.datetime | None = None, mode: recovery.DayMode | None = None) -> str | None:
+    """A gentle note when starting main/side on a rest/off stretch; None when nothing to say.
+    `mode`: an already-fetched day mode for `date` (the softbar caches it; fetching one reads GCal)."""
     if norm_bucket(new_bucket) not in recovery.WORK_BUCKETS:
         return None
     date = date or dt.date.today()
     now = now or _now()
-    mode = recovery.day_mode(date)
+    mode = mode or recovery.day_mode(date)
     if mode.kind == recovery.REST:
         return "今天是休息日，确定要干活？"
     if mode.kind == recovery.REENTRY and now.time() < recovery.NOON:

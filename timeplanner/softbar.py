@@ -28,8 +28,9 @@ from __future__ import annotations
 
 import datetime as dt
 import sys
+import threading
 
-from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu,
                                QPushButton, QSystemTrayIcon, QWidget)
@@ -41,7 +42,7 @@ BUCKET_ORDER = ["main", "side", "life", "health", "fun"]
 BUCKET_LABEL = {"main": "main", "side": "side", "life": "生活", "health": "健康", "fun": "玩"}
 CONFIRM_WINDOW_S = 6
 FLASH_S = 6
-SLOW_REFRESH_MS = 120_000          # plan + day mode (may hit GCal): every 2 min
+SLOW_REFRESH_MS = 120_000          # plan + day mode (hits GCal, ~1.5 s): every 2 min, on a worker thread
 BG = "rgba(28, 30, 34, 225)"
 INK, QUIET = "#f2f2f2", "#a9adb3"
 
@@ -60,6 +61,8 @@ def _chip(text: str, color: str = QUIET) -> QLabel:
 
 
 class SoftBar(QWidget):
+    _refreshed = Signal(object)        # worker thread → UI thread: (mode or error, plan now, plan next, when)
+
     def __init__(self) -> None:
         self._settings = QSettings("timeplanner", "softbar")
         self._on_top = self._settings.value("on_top", True, type=bool)
@@ -140,6 +143,13 @@ class SoftBar(QWidget):
         self._done_retuck = False          # the bar was tucked away before it popped out to ask
 
         self._style_buttons()
+        # the slow, network-bound parts are fetched off the UI thread and cached here; every-second redraws,
+        # the menu bar tooltip and bucket clicks only read the cache (they used to hit GCal → typing lagged)
+        self._mode = None                  # recovery.DayMode of today, once fetched
+        self._mode_text = "…"
+        self._plan_text = ""
+        self._refreshing = False
+        self._refreshed.connect(self._apply_refresh)
         self._last_tick = running._now()
         self._ticks = 0
         self._tick = QTimer(self, interval=1000, timeout=self._on_tick)
@@ -203,26 +213,55 @@ class SoftBar(QWidget):
     # ---- rendering ----
 
     def refresh(self) -> None:
-        """Slow parts: day mode + plan block (may read GCal)."""
+        """Slow parts: day mode + plan block. They read GCal (seconds), so they run on a worker thread and come
+        back through _refreshed; the bar keeps responding meanwhile."""
+        if self._refreshing:
+            return
+        self._refreshing = True
+        threading.Thread(target=self._fetch, daemon=True).start()
+
+    def _fetch(self) -> None:   # worker thread: no widget access here
+        now = running._now()
         try:
-            mode = recovery.day_mode(dt.date.today())
+            mode = recovery.day_mode(now.date())
+        except Exception as e:  # noqa: BLE001 — the bar must stay up whatever the data sources do
+            mode = e
+        cur, nxt = running.plan_now(now=now)
+        self._refreshed.emit((mode, cur, nxt, now))
+
+    def _apply_refresh(self, res) -> None:
+        mode, cur, nxt, now = res
+        self._refreshing = False
+        if isinstance(mode, Exception):
+            self._mode, self._mode_text = None, "?"
+            self.mode.setToolTip(str(mode))
+        else:
+            self._mode, self._mode_text = mode, mode.label
             color = {recovery.REST: "#33b679", recovery.REENTRY: "#f6bf26",
                      recovery.POST_EVENT: "#f6bf26", recovery.EVENING_OFF: "#f6bf26"}.get(mode.kind, QUIET)
             self.mode.setStyleSheet(f"color:{color}; font-weight:600; padding:0 6px;")
-            _set(self.mode, mode.label)
             self.mode.setToolTip(mode.reason + ("\n" + "\n".join(mode.rules) if mode.rules else ""))
-        except Exception as e:  # noqa: BLE001 — the bar must stay up whatever the data sources do
-            _set(self.mode, "?")
-            self.mode.setToolTip(str(e))
-        now = running._now()
-        cur, nxt = running.plan_now(now=now)
+        _set(self.mode, self._mode_text)
         if cur:
-            _set(self.plan, f"计划 {cur.bucket or 'ext'} {cur.summary} · 剩 {running._fmt(cur.end - now)}")
+            self._plan_text = f"计划 {cur.bucket or 'ext'} {cur.summary} · 剩 {running._fmt(cur.end - now)}"
         elif nxt:
-            _set(self.plan, f"下一块 {nxt.start:%H:%M} {nxt.bucket or 'ext'} {nxt.summary}")
+            self._plan_text = f"下一块 {nxt.start:%H:%M} {nxt.bucket or 'ext'} {nxt.summary}"
         else:
-            _set(self.plan, "没有后续计划块")
+            self._plan_text = "没有后续计划块"
+        _set(self.plan, self._plan_text)
         self._render_running()
+        self.adjustSize()
+
+    def _today_mode(self):
+        """Today's cached day mode (None before the first fetch or after midnight until the next one)."""
+        m = self._mode
+        return m if m is not None and m.date == dt.date.today() else None
+
+    def _status_line(self) -> str:
+        """Same line as running.status_text(), but from the cache — no network (tooltip / tray menu)."""
+        r = running.current()
+        rec = f"▶ [{r.bucket}] {r.summary} · {running._fmt(r.elapsed())}" if r else "⏸ 未在记录"
+        return " · ".join(x for x in (self._mode_text, rec, self._plan_text) if x)
 
     def _on_tick(self) -> None:
         """Every second: redraw the timer; every 30 s check idle; every minute heartbeat. Auto-stop on sleep/idle."""
@@ -334,7 +373,7 @@ class SoftBar(QWidget):
             self.choose(classify.guess_bucket(text))
 
     def choose(self, bucket: str) -> None:
-        note = running.work_on_off_day(bucket)
+        note = running.work_on_off_day(bucket, mode=self._today_mode())
         if note:
             p = self._pending
             if not (p and p[0] == bucket and (dt.datetime.now() - p[1]).total_seconds() < CONFIRM_WINDOW_S):
@@ -471,7 +510,7 @@ class SoftBar(QWidget):
         m = self._tray_menu
         m.clear()
         r = running.current()
-        head = m.addAction(running.status_text())
+        head = m.addAction(self._status_line())
         head.setEnabled(False)
         m.addSeparator()
         for b in BUCKET_ORDER:
@@ -505,7 +544,7 @@ class SoftBar(QWidget):
             p.drawEllipse(6, 6, 24, 24)
             p.end()
             self.tray.setIcon(QIcon(pm))
-        self.tray.setToolTip(running.status_text())
+        self.tray.setToolTip(self._status_line())
 
     def tuck(self) -> None:
         """Hide the bar into the menu bar icon (remembered)."""

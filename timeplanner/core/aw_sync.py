@@ -11,7 +11,10 @@ everything below no-ops and the observed line is just the local aw-server as bef
 Snapshot schema (v1):
   {"host": str, "date": "YYYY-MM-DD", "active_minutes": float,
    "focus_blocks": [["<iso start>", "<iso end>"], ...],
-   "top_apps": [["app", minutes], ...], "exported_at": "<iso>"}
+   "top_apps": [["app", minutes], ...], "exported_at": "<iso>",
+   # optional (older snapshots lack them): timed spans for the 「真过的」 lane
+   "active_spans": [["<iso start>", "<iso end>"], ...],
+   "app_spans": [["<iso start>", "<iso end>", "app", "title"], ...]}
 
 Machines without timeplanner (e.g. a macOS laptop) can produce the same schema with the
 standalone `scripts/aw_export.py`.
@@ -100,12 +103,63 @@ def export_day(date: dt.date | None = None) -> "object | None":
         "top_apps": [[a, round(m, 3)] for a, m in obs.top_apps],
         "exported_at": dt.datetime.now().astimezone().isoformat(),
     }
+    act = activitywatch.day_activity(date)
+    if act:
+        active, apps = act
+        snap["active_spans"] = [[a.isoformat(), b.isoformat()] for a, b in _coarse(active)]
+        snap["app_spans"] = [[a.isoformat(), b.isoformat(), app, title]
+                             for a, b, app, title in _coarse_apps(apps)]
     config.aw_sync_dir.mkdir(parents=True, exist_ok=True)
     p = _snap_path(local_host(), date)
     tmp = p.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(p)                                        # atomic; Syncthing then mirrors it
     return p
+
+
+def _coarse(spans, gap_s: int = 60, min_s: int = 30):
+    """Join spans less than gap_s apart and drop crumbs shorter than min_s (keeps snapshots small)."""
+    out: list[list] = []
+    for a, b in sorted(spans):
+        if out and (a - out[-1][1]).total_seconds() <= gap_s:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out if (b - a).total_seconds() >= min_s]
+
+
+def _coarse_apps(spans, gap_s: int = 60, min_s: int = 30):
+    """Same as _coarse, per (app, title): consecutive spans of the same window merge into one."""
+    out: list[list] = []
+    for a, b, app, title in sorted(spans):
+        title = (title or "")[:80]
+        if out and out[-1][2:] == [app, title] and (a - out[-1][1]).total_seconds() <= gap_s:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b, app, title])
+    return [tuple(x) for x in out if (x[1] - x[0]).total_seconds() >= min_s]
+
+
+def merged_activity(date: dt.date | None = None):
+    """Local live AW timed spans + every other host's snapshot spans: (active_spans, app_spans).
+
+    Hosts whose snapshot predates the span fields simply contribute nothing here.
+    """
+    date = date or dt.date.today()
+    local = activitywatch.day_activity(date)
+    active, apps = (list(local[0]), list(local[1])) if local else ([], [])
+    host = local_host()
+    for snap in load_snapshots(date):
+        if slug(str(snap.get("host", "?"))) == host:
+            continue
+        try:
+            active += [(dt.datetime.fromisoformat(a), dt.datetime.fromisoformat(b))
+                       for a, b in snap.get("active_spans", [])]
+            apps += [(dt.datetime.fromisoformat(a), dt.datetime.fromisoformat(b), app, title)
+                     for a, b, app, title in snap.get("app_spans", [])]
+        except (ValueError, TypeError):
+            continue
+    return active, apps
 
 
 def load_snapshots(date: dt.date) -> list[dict]:
