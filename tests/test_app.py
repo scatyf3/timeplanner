@@ -122,6 +122,14 @@ class Server(unittest.TestCase):
         self.assertEqual((r["run"], r["written"]), (None, 1))
         self.assertEqual([e.bucket for e in timeline.all_events("actual")], ["main", "fun"])
         self.assertEqual(self.call("POST", "/api/running", {"c": "nap"})[0].status, 400)
+        r = self.call("POST", "/api/running", {"b": "side", "t": "看论文"})[1]["run"]   # the iPhone sends buckets
+        self.assertEqual((r["c"], r["b"]), ("work", "side"))
+        self.call("POST", "/api/running", {"stop": True})
+
+    def test_all_templates_for_the_phone(self):
+        t = self.call("GET", "/api/templates")[1]
+        self.assertEqual(sorted(t), ["saturday", "sunday", "weekday"])
+        self.assertEqual(t["weekday"][0], {"s": 540, "e": 600, "c": "life", "b": "life", "t": "起床、早饭、收拾 10 分钟"})
 
     def test_tailnet_only(self):
         self.assertTrue(app.tailnet_peer("127.0.0.1") and app.tailnet_peer("100.101.2.3"))

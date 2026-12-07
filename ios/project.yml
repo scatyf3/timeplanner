@@ -17,12 +17,16 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: TimePlanner
+        CFBundleDisplayName: 下一站
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        NSCalendarsFullAccessUsageDescription: 把记下的时间段写进你选的日历（比如同步到 Google 的「Actual」）。
+        NSCalendarsFullAccessUsageDescription: 读日历里的会和课，把记下的时间段写进你选的日历（比如同步到 Google 的 Time record）。
+        # The Mac is reached over Tailscale (already encrypted) at http://100.x:8737 — plain http needs this.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: 连你 Mac 上的下一站，同步清单和进度。
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.scatyf3.timeplanner

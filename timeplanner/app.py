@@ -121,6 +121,13 @@ def template_day(date: dt.date) -> dict:
                                    "b": k, "t": t} for a, b, k, t in rows]}
 
 
+def all_templates() -> dict:
+    """Every kind, for the iPhone app to keep offline: {"weekday": [{s, e, c, b, t}], ...}."""
+    doc = daytemplate.load_templates()
+    return {k: [{"s": _minutes(a), "e": _minutes(b), "c": "work" if x in ("main", "side") else x, "b": x, "t": t}
+                for a, b, x, t in doc.get(k, [])] for k in KINDS}
+
+
 def save_template(body: dict) -> None:
     """Replace one kind's rows in day-templates.json; the other kinds and the note stay as they are."""
     kind, rows = body["kind"], body["rows"]
@@ -149,7 +156,8 @@ def save_template(body: dict) -> None:
 def running_now() -> dict | None:
     """What the softbar / `timeplanner rec` / this app is recording right now (data/running.json)."""
     r = running.current()
-    return r and {"c": "work" if r.bucket in ("main", "side") else r.bucket, "t": r.summary, "s": r.start.isoformat()}
+    return r and {"c": "work" if r.bucket in ("main", "side") else r.bucket, "b": r.bucket, "t": r.summary,
+                  "s": r.start.isoformat()}
 
 
 def set_running(body: dict) -> dict:
@@ -157,7 +165,8 @@ def set_running(body: dict) -> dict:
     if body.get("stop"):
         written = running.stop()
     else:
-        _, written = running.start(BUCKETS[body["c"]], str(body.get("t") or "")[:200])
+        bucket = body["b"] if body.get("b") in BUCKETS.values() or body.get("b") == "side" else BUCKETS[body["c"]]
+        _, written = running.start(bucket, str(body.get("t") or "")[:200])
     calendar_day.clear()
     return {"run": running_now(), "written": len(written)}
 
@@ -290,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"rev": doc["rev"]} if q.get("rev") == [str(doc["rev"])] else doc)
             if url.path == "/api/running":
                 return self._json({"run": running_now()})
+            if url.path == "/api/templates":
+                return self._json(all_templates())
             if url.path == "/api/day":
                 d = dt.date.fromisoformat(q["date"][0])
                 try:
