@@ -11,7 +11,8 @@ everything below no-ops and the observed line is just the local aw-server as bef
 Snapshot schema (v1):
   {"host": str, "date": "YYYY-MM-DD", "active_minutes": float,
    "focus_blocks": [["<iso start>", "<iso end>"], ...],
-   "top_apps": [["app", minutes], ...], "exported_at": "<iso>"}
+   "top_apps": [["app", minutes], ...], "exported_at": "<iso>",
+   "spans": [["<iso start>", "<iso end>", "work|fun|other"], ...]}   # optional, see core/aw_spans.py
 
 Machines without timeplanner (e.g. a macOS laptop) can produce the same schema with the
 standalone `scripts/aw_export.py`.
@@ -91,6 +92,7 @@ def export_day(date: dt.date | None = None) -> "object | None":
     obs = activitywatch.observe(date)
     if not obs.available:
         return None
+    from . import aw_spans                                # imports this module, so not at the top
     snap = {
         "schema": SCHEMA,
         "host": local_host(),
@@ -98,6 +100,7 @@ def export_day(date: dt.date | None = None) -> "object | None":
         "active_minutes": round(obs.active_minutes, 3),
         "focus_blocks": [[b.start.isoformat(), b.end.isoformat()] for b in obs.focus_blocks],
         "top_apps": [[a, round(m, 3)] for a, m in obs.top_apps],
+        "spans": [[s.isoformat(), e.isoformat(), c] for s, e, c in aw_spans.local_spans(date)],
         "exported_at": dt.datetime.now().astimezone().isoformat(),
     }
     config.aw_sync_dir.mkdir(parents=True, exist_ok=True)

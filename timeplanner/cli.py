@@ -241,6 +241,12 @@ def cmd_tui(args) -> int:
     return 0
 
 
+def cmd_app(args) -> int:
+    """Open the day app: a window on this machine, plus a page for the phone with --lan."""
+    from . import app
+    return app.run(port=args.port, lan=args.lan, browser=args.browser)
+
+
 def cmd_observations(args) -> int:
     """View or keyword-search the observation library (accumulated distilled observations)."""
     from .core import observations
@@ -335,6 +341,11 @@ def main(argv: list[str] | None = None) -> int:
     tp = sub.add_parser("tui", help="交互式终端仪表盘（timeline + 时间占比 + 实时时钟 + 记活动）")
     tp.add_argument("--date", help="YYYY-MM-DD，默认今天")
 
+    ap_ = sub.add_parser("app", help="打开「下一站」app：现在做什么 / 今天两条时间线 / 清单")
+    ap_.add_argument("--lan", action="store_true", help="让同一 Wi-Fi 的手机也能打开")
+    ap_.add_argument("--browser", action="store_true", help="用浏览器打开，不开独立窗口")
+    ap_.add_argument("--port", type=int, default=8737)
+
     rc = sub.add_parser("reclassify", help="按描述重判 bucket、给记过的 Actual 事件重新上色")
     rc.add_argument("--date", help="YYYY-MM-DD，默认今天")
     rc.add_argument("--yes", action="store_true", help="真改（默认 dry-run 只预览）")
@@ -396,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
         "memory": cmd_memory,
         "observations": cmd_observations,
         "tui": cmd_tui,
+        "app": cmd_app,
         "reclassify": cmd_reclassify,
         "cubox": cmd_cubox,
         "aw-export": cmd_aw_export,

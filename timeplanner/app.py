@@ -1,0 +1,276 @@
+"""`timeplanner app`: the day app (现在 / 今天 / 清单) as a window on the Mac and a page on the phone.
+
+A small stdlib HTTP server serves web/index.html plus a JSON API over the existing core modules:
+calendar and Time record via core.gcal / core.backend, ActivityWatch via core.aw_spans, task
+breakdown via the Claude Agent SDK. Every request needs the token (data/app_token): it arrives once
+in the URL as ?k=…, then lives in a cookie. The server listens on this machine only unless --lan.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import hmac
+import json
+import re
+import socket
+import threading
+import time
+from http.cookies import CookieError, SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .core import app_state, aw_spans, backend, gcal, weekly
+
+WEB = Path(__file__).parent / "web"
+DAY_STARTS = dt.time(4)          # 4 am: playing until 1 am still belongs to the day before
+MAX_BODY = 2_000_000
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/icon.png": ("icon.png", "image/png")}
+PUBLIC = {"/icon.png"}           # iOS fetches it without cookies
+# No web manifest on purpose: its start_url would replace the ?k= link saved on the iPhone home screen.
+BUCKETS = {"work": "main", "life": "life", "health": "health", "fun": "fun"}
+
+SPLIT_PROMPT = """下面是一个容易启动困难的人随口说的要做的事。把不同的事分开；每件事拆成 3 到 6 个具体动作，按顺序做就能做完。
+第一步要小到 2 分钟内能开始，其余每步 10 分钟左右，每步不超过 14 个字，动词开头。不要加对方没提的事。
+只输出 JSON 数组，格式 [{"t":"事情，不超过 16 个字","steps":["动作"]}]。"""
+
+
+def _cached(seconds: int):
+    """Tiny per-argument cache: several open devices poll, Google and AW should not feel it."""
+    def wrap(fn):
+        store: dict = {}
+        lock = threading.Lock()
+
+        def inner(*a):
+            with lock:
+                hit = store.get(a)
+                if hit and time.monotonic() - hit[0] < seconds:
+                    return hit[1]
+                val = fn(*a)
+                store.clear() if len(store) > 20 else None
+                store[a] = (time.monotonic(), val)
+                return val
+        inner.clear = store.clear
+        return inner
+    return wrap
+
+
+def _window(date: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    return (dt.datetime.combine(date, DAY_STARTS).astimezone(),
+            dt.datetime.combine(date + dt.timedelta(days=1), DAY_STARTS).astimezone())
+
+
+def _days(date: dt.date, fetch) -> list:
+    return [x for d in (date, date + dt.timedelta(days=1)) for x in fetch(d)]
+
+
+@_cached(60)
+def calendar_day(date: dt.date) -> dict:
+    """Meetings (Plan calendar's external events + subscribed calendars) and the Time record."""
+    lo, hi = _window(date)
+    out: dict = {"meets": [], "rec": [], "note": ""}
+
+    def keep(events):
+        seen = {}
+        for e in events:
+            if not e.all_day and e.start.astimezone() < hi and e.end.astimezone() > lo:
+                seen[(e.summary, e.start, e.end)] = e     # multi-day fetches and calendars can repeat an event
+        return sorted(seen.values(), key=lambda e: e.start)
+
+    if gcal.is_configured():
+        try:
+            meets = _days(date, gcal.list_ref_events)
+            meets += [e for e in _days(date, lambda d: gcal.list_events(d, "plan")) if e.external]
+            out["meets"] = [{"s": e.start.isoformat(), "e": e.end.isoformat(), "t": e.summary} for e in keep(meets)]
+        except Exception as e:  # noqa: BLE001 — calendar trouble must not take the app down
+            out["note"] = f"读会议出错：{e}"
+    else:
+        out["note"] = "还没配 Google 日历，会议不显示。"
+    try:
+        rec = keep(_days(date, lambda d: backend.list_events(d, "actual")))
+        out["rec"] = [{"s": e.start.isoformat(), "e": e.end.isoformat(), "t": e.summary, "c": weekly.bucket_of(e)}
+                      for e in rec]
+    except Exception as e:  # noqa: BLE001
+        out["note"] = f"读 Time record 出错：{e}"
+    return out
+
+
+@_cached(60)
+def computer_day(date: dt.date) -> list[dict]:
+    lo, hi = _window(date)
+    return [{"s": max(s, lo).isoformat(), "e": min(e, hi).isoformat(), "c": c}
+            for s, e, c in _days(date, aw_spans.all_spans) if s < hi and e > lo]
+
+
+def record(item: dict) -> None:
+    """Write one finished stretch to ②Actual (local file or the Time record calendar)."""
+    start, end = dt.datetime.fromisoformat(item["s"]), dt.datetime.fromisoformat(item["e"])
+    if end <= start:
+        raise ValueError("结束要晚于开始")
+    ev = gcal.Event(summary=str(item["t"])[:200], start=start, end=end, bucket=BUCKETS[item["c"]])
+    backend._m().append_actual(ev)
+    calendar_day.clear()
+
+
+def parse_tasks(text: str) -> list[dict]:
+    m = re.search(r"\[.*\]", text, re.S)
+    rows = json.loads(m.group(0)) if m else []
+    out = []
+    for r in rows[:8]:
+        if isinstance(r, dict) and isinstance(r.get("t"), str) and r["t"].strip() and isinstance(r.get("steps"), list):
+            steps = [s.strip()[:40] for s in r["steps"] if isinstance(s, str) and s.strip()][:6]
+            out.append({"t": r["t"].strip()[:60], "steps": steps})
+    return out
+
+
+async def _ask(text: str) -> str:
+    import claude_agent_sdk as sdk
+    opts = sdk.ClaudeAgentOptions(system_prompt=SPLIT_PROMPT, tools=[], max_turns=1, setting_sources=[])
+    chunks = []
+    async for msg in sdk.query(prompt=text, options=opts):
+        if isinstance(msg, sdk.AssistantMessage):
+            chunks += [b.text for b in msg.content if isinstance(b, sdk.TextBlock)]
+    return "".join(chunks)
+
+
+def split(text: str) -> list[dict]:
+    try:
+        tasks = parse_tasks(asyncio.run(asyncio.wait_for(_ask(text[:2000]), 90)))
+    except ImportError:
+        raise RuntimeError("没装 Claude Agent SDK：pip install -e '.[agent]'") from None
+    except TimeoutError:
+        raise RuntimeError("Claude 太久没回") from None
+    if not tasks:
+        raise RuntimeError("Claude 没给出步骤")
+    return tasks
+
+
+class Handler(BaseHTTPRequestHandler):
+    token = ""
+
+    def log_message(self, *a):  # quiet, and the token never reaches a log
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str, **headers):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        for k, v in headers.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, code: int = 200):
+        self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _same(self, value: str) -> bool:
+        return hmac.compare_digest(value.encode(), self.token.encode())
+
+    def _allowed(self) -> bool:
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", "")).get("tp")
+        except CookieError:
+            return False
+        return bool(c) and self._same(c.value)
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        q = parse_qs(url.query)
+        if "k" in q and url.path == "/" and self._same(q["k"][0]):
+            # Served directly, no redirect: a page added to the iPhone home screen keeps ?k= and
+            # can sign itself in again (home-screen apps have their own cookie jar).
+            f, t = FILES["/"]
+            return self._send(200, (WEB / f).read_bytes(), t, Set_Cookie=f"tp={self.token}; Path=/; HttpOnly; "
+                              "SameSite=Strict; Max-Age=31536000")
+        if url.path not in PUBLIC and not self._allowed():
+            return self._send(403, "用 timeplanner app 打印的链接打开。".encode(), "text/plain; charset=utf-8")
+        if url.path in FILES:
+            f, t = FILES[url.path]
+            return self._send(200, (WEB / f).read_bytes(), t)
+        try:
+            if url.path == "/api/state":
+                doc = app_state.load()
+                return self._json({"rev": doc["rev"]} if q.get("rev") == [str(doc["rev"])] else doc)
+            if url.path == "/api/day":
+                d = dt.date.fromisoformat(q["date"][0])
+                return self._json({**calendar_day(d), "pc": computer_day(d)})
+        except (KeyError, ValueError) as e:
+            return self._json({"error": str(e)}, 400)
+        self._json({"error": "没有这个地址"}, 404)
+
+    def do_POST(self):
+        # JSON content type forces a CORS preflight, which this server never answers.
+        if not self._allowed() or self.headers.get_content_type() != "application/json":
+            return self._json({"error": "没有权限"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            if not 0 < n <= MAX_BODY:
+                raise ValueError("内容太大或为空")
+            body = json.loads(self.rfile.read(n))
+            if not isinstance(body, dict):
+                raise ValueError("格式不对")
+            if self.path == "/api/state":
+                return self._json({"rev": app_state.patch(body)})
+            if self.path == "/api/record":
+                record(body)
+                return self._json({"ok": True})
+            if self.path == "/api/split":
+                return self._json({"tasks": split(str(body["text"]))})
+        except (KeyError, ValueError, TypeError) as e:
+            return self._json({"error": str(e)}, 400)
+        except Exception as e:  # noqa: BLE001 — show the reason in the app instead of a dropped connection
+            return self._json({"error": str(e)}, 502)
+        self._json({"error": "没有这个地址"}, 404)
+
+
+def make_server(host: str, port: int) -> ThreadingHTTPServer:
+    handler = type("H", (Handler,), {"token": app_state.token()})
+    srv = ThreadingHTTPServer((host, port), handler)
+    srv.daemon_threads = True
+    return srv
+
+
+def _lan_ip() -> str:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))      # no packet is sent; it only picks the outgoing interface
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostname()
+
+
+def run(port: int = 8737, lan: bool = False, browser: bool = False) -> int:
+    try:
+        srv = make_server("0.0.0.0" if lan else "127.0.0.1", port)
+    except OSError as e:
+        print(f"⚠️  端口 {port} 用不了（{e}）。可能已经开着一个，或换一个：timeplanner app --port {port + 1}")
+        return 1
+    url = f"http://127.0.0.1:{port}/?k={srv.RequestHandlerClass.token}"
+    if lan:
+        print(f"📱 手机打开（同一个 Wi-Fi）：\n   http://{_lan_ip()}:{port}/?k={srv.RequestHandlerClass.token}\n"
+              "   链接就是钥匙，别发给别人。Safari 里「分享 → 添加到主屏幕」就像 app 一样。")
+    try:
+        if not browser:
+            try:
+                import webview
+            except ImportError:
+                print("（没装桌面窗口，先用浏览器打开。想要独立窗口：pip install -e '.[app]'）")
+                browser = True
+        if browser:
+            import webbrowser
+            print("按 Ctrl+C 退出。")
+            threading.Timer(0.3, webbrowser.open, [url]).start()
+            srv.serve_forever()
+        else:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            webview.create_window("下一站", url, width=460, height=860, min_size=(360, 560))
+            webview.start(private_mode=False)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        srv.server_close()
+    return 0

@@ -17,6 +17,8 @@ dependencies = [
 agent = ["claude-agent-sdk>=0.1.0"]
 # 交互式终端仪表盘（`timeplanner tui`）。Textual 基于 rich，只读 summary 不需要它。
 tui = ["textual>=0.60"]
+# `timeplanner app` 的独立窗口。不装就用浏览器打开。
+app = ["pywebview>=5.0"]
 
 [project.scripts]
 timeplanner = "timeplanner.cli:main"
@@ -28,3 +30,6 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["timeplanner*"]
+
+[tool.setuptools.package-data]
+timeplanner = ["web/*"]

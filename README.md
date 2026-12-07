@@ -35,6 +35,7 @@ timeplanner summary           # M1：笔记/AW/天气/日历 只读汇总
 | `timeplanner summary [--date]` | 四个只读信号汇总 + 订阅日历约束（零 agent、零写入） | — |
 | `timeplanner calendars` | 列出账号里所有日历的 ID（填 `TIMEPLANNER_GCAL_REFS` 用） | GCal OAuth |
 | `timeplanner aw-export` | 导出本机 AW 当日快照到共享文件夹（跨机合并③观测线） | `TIMEPLANNER_AW_SYNC_DIR` |
+| `timeplanner app [--lan] [--browser]` | 打开「下一站」app：一步步带着做 / 今天两条时间线 / 清单 | 窗口要 `.[app]`，拆任务要 `.[agent]` |
 | `timeplanner plan [--date]` | 出今日 plan 草案 → stage 到待确认区 | Agent SDK |
 | `timeplanner confirm [--date] [--yes]` | 辅助式闸门：预览 diff / `--yes` 写进本地 Plan timeline | — |
 | `timeplanner log START END BUCKET SUMMARY...` | 录一条 Actual 事件（②自报层） | — |
@@ -50,6 +51,27 @@ plan/reflect 时 agent 可用 `remember_thought` / `remember_principle` 把**规
 **提炼的原则**落到 `.cache/memory.json`（gitignore）。下次开工先读回，planner 于是有连续性、\
 会长经验。定位：`principles.md`（git 追踪）是你 curate 的源头真相，`memory.json` 是 agent 积累的\
 候选，你觉得好的再手动并入 `principles.md`。
+
+## 下一站 app
+
+```bash
+pip install -e '.[app,agent]'
+timeplanner app          # Mac 独立窗口
+timeplanner app --lan    # 同时打印一个手机链接（同一 Wi-Fi）
+```
+
+- **现在**：按时间自动选流程，一次一步，到点提示。
+- **今天**：「打算的」来自周模板，会议盖在上面；「真过的」= Time record + app 里的记录，没记的空档用 ActivityWatch 补（斜纹）。\
+  合并只发生在显示时，③ 从不写进 ②。点「存进 Time record」才写日历。
+- **清单**：随口说几件事，Claude 分开并拆成小步。
+
+会议读 `TIMEPLANNER_GCAL_REFS` 里的日历和 Plan 日历里的外部事件。想看到主日历的会，把主日历 ID 加进 refs。\
+数据在 `data/app.json`，手机和 Mac 按字段合并。手机用的时候 Mac 要开着 app。\
+`--lan` 走的是没加密的 http，链接里带钥匙：只在信得过的网络用。公共 Wi-Fi 用 Tailscale，并把链接里的 IP 换成 Tailscale 的。\
+钥匙泄露了就删掉 `data/app_token` 重开。\
+其他电脑要更新 `scripts/aw_export.py`，它们的工作 / 玩时段才会出现。
+
+测试：`python -m unittest discover tests`
 
 ## 三层时间线
 

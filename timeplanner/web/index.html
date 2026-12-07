@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>下一站</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="下一站">
+<style>
+/* VOICE everyday, calm, zero decisions
+   IDEA a train announcing one stop at a time
+   PICTURE the current stop, huge, with its line of stops
+   COLOUR one full colour field per line; black ground with the same colour at night
+   TYPE system Chinese sans, 900 + 500
+   LAYOUT phone: stop, time, buttons in thumb reach; wide: all stops at right */
+:root{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+body{--l:#ffc629;--o:#17130a;--n:#ffc629;--bg:light-dark(var(--l),#111214);--ink:light-dark(var(--o),#f4f2ee);--btn:light-dark(var(--o),var(--n));--bi:light-dark(var(--l),#111214)}
+body[data-c=work]{--l:#1747d1;--o:#fff;--n:#8aa8ff}
+body[data-c=eve]{--l:#7a1f3d;--o:#fff;--n:#ff9db8}
+body[data-c=week]{--l:#00606d;--o:#fff;--n:#5fd3e0}
+body[data-c=day]{--l:#fff;--o:#14161a;--n:#f4f2ee}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 17px/1.5 -apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:0;background:none;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#tabs{position:sticky;top:0;z-index:5;display:flex;gap:4px;height:56px;align-items:end;padding:0 max(5vw,18px);background:var(--bg);max-width:1120px;margin:auto}
+#tabs button{font-weight:900;font-size:18px;padding:0 14px 0 0;opacity:.6}
+#tabs button[aria-current]{opacity:1;text-decoration:underline;text-decoration-thickness:4px;text-underline-offset:8px}
+</style>
+<nav id="tabs" aria-label="页面"><button data-v="now">现在</button><button data-v="today">今天</button><button data-v="list">清单</button></nav>
+<style>
+.app{min-height:calc(100% - 56px);max-width:1120px;margin:auto;padding:18px max(5vw,18px) 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:0 64px}
+main{display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-weight:900}
+#count{white-space:nowrap}
+#rail{display:flex;align-items:center;margin:14px 0 0;height:22px}
+#rail i{flex:1;height:4px;background:var(--ink);opacity:.3}
+#rail i.d{opacity:1}
+#rail b{flex:none;width:12px;height:12px;border-radius:50%;border:3px solid var(--ink);opacity:.45}
+#rail b.d{background:var(--ink);opacity:1}
+#rail b.c{width:22px;height:22px;border-width:5px;opacity:1}
+.stop{flex:1;display:flex;flex-direction:column;justify-content:center;padding:26px 0}
+h1{font-weight:900;font-size:clamp(40px,12vw,76px);line-height:1.12;letter-spacing:-.02em;margin:0;text-wrap:balance;overflow-wrap:anywhere}
+h1.long{font-size:clamp(32px,8.5vw,54px)}
+#hint{margin:14px 0 0;font-size:19px;max-width:30em}
+#time{margin-top:22px;font-weight:900;font-size:22px}
+#bar{height:10px;border:2px solid var(--ink);border-radius:6px;margin-top:8px;max-width:420px;overflow:hidden}
+#bar span{display:block;height:100%;background:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{border:2px solid var(--ink);border-radius:24px;padding:6px 16px}
+.chip.on{background:var(--btn);color:var(--bi);border-color:var(--btn);font-weight:900}
+.txt{width:100%;max-width:520px;min-height:54px;margin-top:18px;padding:8px 14px;font-size:19px;background:transparent;border:2px solid var(--ink);border-radius:12px}
+.txt::placeholder{color:var(--ink);opacity:.7}
+.go{width:100%;min-height:76px;border-radius:18px;background:var(--btn);color:var(--bi);font-weight:900;font-size:26px}
+.go:active{transform:translateY(2px)}
+.sub{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.sub button{border:2px solid var(--ink);border-radius:14px;min-height:50px}
+.sub button:disabled{opacity:.4;cursor:default}
+.more{display:flex;justify-content:space-between;margin-top:8px}
+.more button{text-decoration:underline;text-underline-offset:4px;padding:0 6px}
+#sync{font-size:14px;margin:4px 0 0;min-height:21px}
+aside{display:none}
+.all{list-style:none;margin:0;padding:0}
+.all button{display:flex;gap:12px;align-items:baseline;width:100%;text-align:start;padding:8px 0}
+.all .now{font-weight:900;font-size:20px}
+.all .past span{text-decoration:line-through}
+.all em{font-style:normal;margin-inline-start:auto;white-space:nowrap}
+h2{font-size:20px;font-weight:900;margin:0 0 8px}
+dialog{width:min(520px,calc(100vw - 24px));max-height:88vh;overflow:auto;border:0;border-radius:20px;padding:22px;background:var(--bg);color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+dialog::backdrop{background:#000a}
+.x{display:block;width:100%;margin-top:18px;border:2px solid var(--ink);border-radius:14px}
+.add{display:flex;gap:8px;align-items:end}.add .txt{margin-top:14px;flex:1}.add button{min-height:54px;border:2px solid var(--ink);border-radius:12px;padding:0 16px;white-space:nowrap}
+@media(min-width:820px){.app{grid-template-columns:minmax(0,1fr) 300px;padding-block:36px}aside{display:block;align-self:center}.narrow{display:none}}
+</style>
+<div class="app" id="vNow">
+<main>
+  <header><span id="line"></span><span id="count"></span></header>
+  <div id="rail" aria-hidden="true"></div>
+  <section class="stop">
+    <h1 id="title" aria-live="polite">下一站</h1>
+    <p id="hint"></p>
+    <div id="extra"></div>
+    <div id="timer"><div id="time"></div><div id="bar"><span></span></div></div>
+  </section>
+  <button class="go" id="go">做完了</button>
+  <div class="sub"><button id="tiny">做不动</button><button id="skip">跳过</button><button id="back">上一步</button></div>
+  <div class="more"><button id="openAll" class="narrow">全部步骤</button><button id="openFlow">换流程</button><button id="openList">购物清单</button></div>
+  <p id="sync" role="status"></p>
+</main>
+<aside><h2>全部步骤</h2><ol class="all" id="sideAll"></ol></aside>
+</div>
+<style>
+.page{max-width:1120px;margin:auto;padding:22px max(5vw,18px) 40px}
+.page h1{font-size:clamp(30px,7vw,44px)}
+.page>p,.note{margin:8px 0 0}
+.note{font-size:15px}
+.lanes{position:relative;display:grid;grid-template-columns:46px minmax(0,1fr) minmax(0,1fr);gap:0 8px;margin-top:10px}
+.lanehead{display:grid;grid-template-columns:46px minmax(0,1fr) minmax(0,1fr);gap:0 8px;margin-top:22px;font-weight:900;align-items:center}
+.lanehead button{font-weight:500;text-decoration:underline;text-underline-offset:4px;padding:0 4px}
+.lane{position:relative;background:light-dark(#eef0f3,#1d1f23);border-radius:8px}
+.hr{position:absolute;inset-inline:0;border-top:1px solid light-dark(#cfd4da,#34383f)}
+.tm{position:absolute;font-size:14px;transform:translateY(-50%);font-variant-numeric:tabular-nums}
+.blk{position:absolute;inset-inline:3px;min-height:0;border-radius:6px;padding:2px 8px;font-size:14px;line-height:1.3;text-align:start;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;box-shadow:0 0 0 1px light-dark(#fff,#1d1f23)}
+.blk b{font-weight:900;overflow:hidden;text-overflow:ellipsis;flex:none}.blk.one b{white-space:nowrap}
+.work{background:#039be5;color:#04131c}.life{background:#f6bf26;color:#1c1400}.health{background:#33b679;color:#03170d}.fun{background:#0b8043;color:#fff}.other{background:#9aa3ad;color:#111}
+.run{outline:3px solid var(--ink)}
+.blk.pc{color:#111;background-image:repeating-linear-gradient(135deg,#ffffffb8 0 5px,#ffffff94 5px 10px)}
+.dot::after{content:"";position:absolute;right:6px;top:7px;width:9px;height:9px;border-radius:50%;background:#0b8043;box-shadow:0 0 0 2px #fff}
+#nowline{position:absolute;inset-inline:40px 0;border-top:3px solid #e0262c;z-index:2;pointer-events:none}
+.rec{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.rec button{border-radius:24px;padding:6px 18px;font-weight:900}
+.plain{border:2px solid var(--ink);border-radius:24px;padding:6px 18px}
+.todo{list-style:none;margin:18px 0 0;padding:0}
+.todo li{display:grid;grid-template-columns:44px minmax(0,1fr);border-top:1px solid light-dark(#cfd4da,#34383f);padding:10px 0}
+.todo .ck{width:30px;height:30px;min-height:30px;border:3px solid var(--ink);border-radius:50%;margin-top:2px}
+.todo .dn{background:var(--ink)}
+.todo strong{font-weight:900;font-size:19px;overflow-wrap:anywhere}
+.todo ol{margin:4px 0 0;padding-inline-start:1.3em}
+.act{display:flex;flex-wrap:wrap;gap:0 16px}
+.act button{text-decoration:underline;text-underline-offset:4px;padding:0;font-size:15px}
+.times{display:grid;grid-template-columns:1fr 1fr;gap:10px}.times .txt{margin-top:4px}
+details summary{min-height:44px;cursor:pointer;margin-top:16px}
+</style>
+<section class="page" id="vToday" hidden>
+  <h1 id="dayT"></h1><p id="dayP"></p>
+  <div class="rec" id="rec"></div>
+  <div class="lanehead"><span></span><span>打算的 <button id="addP">加</button></span><span>真过的 <button id="addA">补</button></span></div>
+  <div class="lanes" id="lanes"></div>
+  <p class="note" id="cal" role="status"></p>
+  <div class="rec"><button class="plain" id="pushCal" hidden></button></div>
+</section>
+<section class="page" id="vList" hidden>
+  <h1>要干的</h1><p>说得乱也行，Claude 会分开、拆成小步。第一件就是开工时做的那件。</p>
+  <form class="add" id="addT"><input class="txt" id="newTodo" placeholder="说一件或几件事" maxlength="500" aria-label="要干的事"><button>加上</button></form>
+  <p class="note" id="splitS" role="status"></p>
+  <ul class="todo" id="todos"></ul>
+  <details id="doneBox"><summary>做完的</summary><ul class="todo" id="dones"></ul></details>
+</section>
+<dialog id="dlg"><h2 id="dlgT"></h2><div id="dlgB"></div><button class="x" id="dlgX">关上</button></dialog>
+<script>
+{
+const $=id=>document.getElementById(id), KEY='timeplanner-app-v1', TERM_END='2026-12-18';
+// 每一步：t 标题，m 分钟，h 提示，s 做不动时的最小版本，k 特殊类型
+const up={t:'下床',m:1,h:'站起来就算完成。',s:'先把两只脚放到地上。'};
+const water={t:'喝水，换衣服',m:3,h:'穿手边那套就行。',s:'先喝一口水。'};
+const wash={t:'洗漱',m:10,h:'手机留在外面。',s:'只刷牙。'};
+const eat={t:'吃早饭',m:15,h:'拿最顺手的那样。',s:'拿一根香蕉或一盒酸奶。'};
+const bag={t:'拿包，出门',m:3,h:'电脑、充电器、钥匙。',s:'先把鞋穿上。'};
+const buy={t:'顺路采购',m:30,h:'只买亮着的，买到就点掉。',s:'只买早饭那几样。',k:'list'};
+const pick={t:'今天先做这件',h:'做完它，今天就算数。',s:'点一个现成的。',k:'first',b:'就它'};
+const mon=d=>Math.floor(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5);
+const odd=d=>Math.floor((mon(d)+3)/7)%2;
+const pomo=()=>S.subs.map(t=>({t,m:10,h:'只管这一步。',s:'只做 2 分钟',k:'sub'}));
+const CAT={work:['工作','7'],life:['杂务','5'],health:['健康','2'],fun:['玩','10']};
+const B=(s,e,c,t)=>({id:c+s,s:s*60,e:e*60,c,t});
+const eveB=()=>[B(18,20,'life','到家、晚饭、洗澡'),B(20,24.5,'fun','玩')];
+const TPL=()=>({
+ wd:[B(9,10,'life','起床、早饭、收拾'),B(10,10.5,'health','溜达或锻炼'),B(10.5,11,'work','mock 一题'),B(11,13,'work',''),B(13,14,'life','午饭'),B(14,18,'work',''),...eveB()],
+ thu:[B(9,10,'life','起床、早饭、收拾'),B(10,10.5,'health','溜达或锻炼'),B(10.5,13,'work',''),B(13,14,'life','午饭'),B(14,18,'work','上课'),...eveB()],
+ fri:[B(8,11,'work','上课'),B(11,13,'work',''),B(13,14,'life','午饭'),B(14,18,'work',''),...eveB()],
+ sat:[B(9.5,11,'life','起床、早饭'),B(11,18,'fun','出门玩'),B(18,19,'life','采购、回家'),B(19,24.5,'fun','玩')],
+ sun:[B(9.5,11,'life','起床、早饭'),B(11,11.5,'life','大扫除、洗衣服'),B(11.5,16,'fun','玩'),B(16,17,'work',''),B(17,24.5,'fun','玩')]});
+const F={
+ morning:{n:'工作日早上',c:'am',next:'work',s:d=>[up,water,wash,eat,
+  {t:'收拾 10 分钟',m:10,h:'碗、台面、垃圾。到点就停，剩下的留给周末。',s:'只把垃圾拎到门口。'},
+  d.getDay()===3?{t:'溜达，顺路补货',m:30,h:'带上垃圾。奶、水果、面包，买到就点掉。',s:'下楼走 5 分钟就回来。',k:'list'}:{t:'出门溜达',m:20,h:'带上垃圾。下雨就去蹬椭圆仪。',s:'下楼走 5 分钟就回来。'},
+  {t:'mock 一题',m:20,h:'英文，开口说出来。',s:'只说 1 分钟自我介绍。'},
+  {t:'下楼开工',m:3,h:'拿上电脑和水，别坐下。',s:'先把电脑放进包里。'}]},
+ short:{n:'起晚了，走快线',c:'am',next:'work',s:()=>[up,water,{...wash,m:5,h:'刷牙洗脸就够。'},
+  {t:'拿上早饭，下楼',m:5,h:'在路上或楼下吃。晚开工也算数。',s:'先把鞋穿上。'}]},
+ class:{n:'周五早八',c:'am',next:'work',s:()=>[up,water,{...wash,m:5,h:'刷牙洗脸就够。'},{t:'拿上早饭和包',m:3,h:'路上吃。',s:'先把鞋穿上。'},
+  {t:'去上课',h:'下课回来再点。',b:'下课了'}]},
+ work:{n:'开工',c:'work',s:()=>[{t:'下楼，坐好',m:5,h:'已经坐好了就直接点。',s:'先站起来。'},pick,...(S.subs.length?pomo():[
+  {t:'',m:25,h:'只做这一件，到点就停。',s:'只打开它，看 2 分钟。',k:'do',b:'到点了'},
+  {t:'起来接杯水',m:5,h:'站着，别躺，别开新视频。',s:'站起来伸个懒腰。'},
+  {t:'',m:25,h:'接着刚才那件。没做完就点跳过。',s:'再看 2 分钟。',k:'do',b:'做完了'}])]},
+ thu:{n:'周四上课',c:'work',next:'evening',s:()=>[bag,{t:'去上课',h:'下课再点。',b:'下课了'},
+  {t:'写一句组会进展',m:5,h:'做了什么，下一步什么。一句就够。',s:'只写「做了什么」。'}]},
+ evening:{n:'晚上到家',c:'eve',s:()=>[{t:'放包，先别坐',m:1,h:'坐下就起不来了。',s:'把包放下就行。'},
+  {t:'垃圾和碗归位',m:5,h:'到点就停，剩下的留给早上。',s:'只收一个碗。'},
+  {t:'早饭还有吗？',m:1,h:'缺什么点亮什么，明天顺路买。',s:'打开冰箱看一眼。',k:'list'},
+  {t:'洗澡',m:15,h:'马上要开会就点「会后再洗」。',s:'先把毛巾拿进去。',k:'wash'},
+  {t:'开会',h:meetHint(),b:'开完了',k:'meet'},
+  ...(S.later?[{t:'现在去洗澡',m:15,h:'洗完就能玩了。',s:'先把毛巾拿进去。'}]:[]),
+  {t:'明早第一件事',m:1,h:'写小一点，5 分钟能开始的那种。',s:'点一个现成的。',k:'first',b:'写好了'},
+  {t:'玩到几点？',h:'选好再开。',k:'till',b:'开玩'},
+  {t:'玩',h:'到点了就打完这局。',k:'play',b:'收了'},
+  {t:'关机，睡觉',h:'手机放远一点充电。',s:'先躺下，关灯。',b:'晚安'}]},
+ out:{n:'周末出门日',c:'week',next:'evening',s:()=>[up,water,wash,eat,
+  {t:'看一眼缺什么',m:3,h:'缺什么点亮什么。',s:'只看冰箱。',k:'list'},bag,
+  {t:'出去玩',h:'今天不用干活。往回走的时候再点。',b:'准备回家了'},buy,
+  {t:'东西放进冰箱',m:5,h:'放完就没事了。',s:'只放冷藏冷冻的。'}]},
+ home:{n:'周末在家日',c:'week',next:'evening',s:d=>[up,water,wash,eat,
+  {t:'衣服扔进洗衣机',m:5,h:odd(d)?'这周连床单毛巾一起洗。':'这周只洗衣服。',s:'先把脏衣服堆到一起。'},
+  {t:'刷厕所',m:10,h:'马桶、台盆，别的不管。',s:'只倒洁厕剂。'},
+  odd(d)?{t:'清冰箱',m:15,h:'扔掉过期的，擦一层就行。',s:'只扔一样东西。'}:{t:'扫地拖地',m:15,h:'先扫看得见的地方。',s:'只扫床边。'},
+  {t:'衣服拿去烘干',m:5,h:'还没洗完就等它响了再点。',s:'先走到洗衣机那边。'},
+  {t:'玩一会',m:90,h:'打扫结束了，放心玩。',b:'玩好了'},
+  {t:'衣服收回来',m:10,h:'不用叠，挂起来或放进柜子。',s:'先拿回屋里。'},pick,
+  ...(S.subs.length?pomo():[{t:'',m:25,h:'做完这一件就收工。',s:'只打开它，看 2 分钟。',k:'do',b:'做完了'}])]}
+};
+const LIST=['酸奶','面包','鸡蛋','香蕉','牛奶','水果','蔬菜','肉','速冻饺子','米或面','纸巾','垃圾袋','洗衣液','洗洁精','牙膏'];
+const READY=['投 1 个岗','刷 1 道题','回最急的那条消息'], TILL=['23:30','0:00','0:30','1:00'];
+const blank=()=>({day:'',done:{},over:null,since:0,later:false,first:'',till:'0:30',list:LIST.map(t=>({t,need:false})),todos:[],firstId:null,subs:[],log:{},run:null,tpl:TPL()});
+let view='now', meets=null, rec=null, pc=[], S=blank(), base=null, busy=false, again=false, tiny=false, open='';
+try{const x=JSON.parse(localStorage.getItem(KEY));if(x?.S){S={...blank(),...x.S};base=x.base}}catch{}
+
+const lday=()=>new Date(Date.now()-4*36e5); // 凌晨 4 点才换天
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function roll(){const k=key(lday());if(S.day!==k){S.day=k;S.done={};S.over=null;S.later=false;S.subs=[];S.since=Date.now();for(const d of Object.keys(S.log).sort().slice(0,-35))delete S.log[d]}}
+const steps=f=>F[f].s(lday()), at=f=>S.done[f]||0, fin=f=>at(f)>=steps(f).length;
+function auto(){
+ const h=new Date().getHours(),d=lday(),w=d.getDay(),term=key(d)<=TERM_END;
+ if(h<4)return'evening';
+ if(w===0||w===6)return h>=20?'evening':w===6?'out':'home';
+ if(h>=18)return'evening';
+ if(h>=13)return w===4&&term?'thu':'work';
+ if(fin('morning')||fin('short')||fin('class'))return'work';
+ const m=w===5&&term?'class':'morning';
+ return at(m)?m:h>=(m==='class'?10:11)?'short':m;
+}
+const cur=()=>{const a=auto();if(S.over&&S.over.slot!==a)S.over=null;return S.over&&F[S.over.f]?S.over.f:a};
+// ---- 同步：只传改过的字段；先拉后推 ----
+async function api(path,body){
+ const a=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const j=await a.json().catch(()=>({error:a.status===403?'链接失效了，用电脑上新打印的链接打开。':'电脑那边没回应。'}));
+ if(!a.ok)throw Error(j.error);return j;
+}
+const DAYK=['day','done','over','later','subs','since'], J=JSON.stringify;
+let rev=-1;
+const keep=()=>{try{localStorage.setItem(KEY,J({S,base}))}catch{}};
+async function sync(){
+ if(busy){again=true;return}
+ busy=true;
+ try{do{
+  again=false;
+  const d=await api('/api/state?rev='+rev);let moved=false;
+  if(d.state){
+   const r=d.state,newDay=r.day===key(lday())&&base?.day!==r.day;
+   for(const k in r)if(k in S&&J(S[k])!==J(r[k])&&(!base||J(S[k])===J(base[k])||newDay&&DAYK.includes(k))){S[k]=r[k];moved=true}
+   base=JSON.parse(J(r));rev=d.rev;
+  }
+  const ch={};for(const k in S)if(J(S[k])!==J(base?.[k]))ch[k]=JSON.parse(J(S[k]));
+  if(Object.keys(ch).length){const was=rev;rev=(await api('/api/state',ch)).rev;base={...base,...ch};if(rev!==was+1){rev=-1;again=true}}
+  keep();$('sync').textContent='';
+  if(moved&&!typing()){tiny=false;render();paint()}
+ }while(again)}catch(e){$('sync').textContent=(e instanceof TypeError?'连不上电脑上的 timeplanner。':e.message)+'先照常用，连上会补传。'}
+ busy=false;
+}
+function save(){keep();sync()}
+function go(f,i){S.done[f]=Math.max(0,i);S.since=Date.now();tiny=false;save();render()}
+function change(f){S.over={f,slot:auto()};if(fin(f)){S.done[f]=0;S.subs=[]}S.since=Date.now();tiny=false;save();render()}
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const btn=(c,x,fn)=>{const b=el('button',c,x);b.onclick=fn;return b};
+function listUI(box,edit){
+ const c=el('div','chips');
+ [...S.list].sort((a,b)=>b.need-a.need).forEach(it=>{const b=btn('chip'+(it.need?' on':''),it.t,()=>{it.need=!it.need;save();box.replaceChildren();listUI(box,edit)});b.setAttribute('aria-pressed',!!it.need);c.append(b)});
+ box.append(c);
+ if(!edit)return;
+ const r=el('form','add'),i=el('input','txt');i.id='newItem';i.placeholder='加一样';i.maxLength=20;i.setAttribute('aria-label','加一样东西');
+ r.append(i,el('button','','加上'));
+ r.onsubmit=e=>{e.preventDefault();const t=i.value.trim();if(!t)return;const o=S.list.find(x=>x.t===t);if(o)o.need=true;else S.list.push({t,need:true});save();box.replaceChildren();listUI(box,true)};
+ box.append(r);
+}
+function allUI(ol,close){
+ const f=cur(),n=at(f);
+ ol.replaceChildren(...steps(f).map((s,i)=>{const li=el('li'),b=btn(i===n?'now':i<n?'past':'','',()=>{close&&$('dlg').close();go(f,i)});
+  b.append(el('span','',s.t||S.first||'做那一件'),el('em','',s.m?s.m+' 分':''));if(i===n)b.setAttribute('aria-current','step');li.append(b);return li}));
+}
+function render(){
+ roll();
+ const f=cur(),L=F[f],ss=steps(f),n=at(f),s=ss[n],X=$('extra');
+ open=f;theme();$('line').textContent=L.n;X.replaceChildren();
+ $('count').textContent=s?`${n+1} / ${ss.length}`:'到站';
+ $('rail').innerHTML=ss.map((_,i)=>(i?`<i class="${i<=n?'d':''}"></i>`:'')+`<b class="${i<n?'d':i===n?'c':''}"></b>`).join('');
+ allUI($('sideAll'));
+ $('back').disabled=!n;$('skip').disabled=!s;$('tiny').disabled=!s||!s.s||tiny;
+ if(!s){
+  $('title').textContent=f==='evening'?'晚安':f==='work'?'今天算数了':'到站了';$('title').className='';
+  $('hint').textContent=f==='evening'?'明早照着走就行。':f==='work'?'可以停，也可以再来一轮。':L.next==='work'?'接下来开工。':'接下来到家再点。';
+  $('go').textContent=f==='work'?'再来一轮':f==='evening'?'关掉页面就好':'下一段';
+  $('go').hidden=f==='evening';$('timer').hidden=true;return;
+ }
+ const t=tiny?s.s:s.t||S.first||'做那一件';
+ $('title').textContent=t;$('title').className=t.length>9?'long':'';
+ $('hint').textContent=tiny?'做到这里就算完成。':s.h;
+ $('go').hidden=false;$('go').textContent=s.b||'做完了';
+ if(s.k==='list')listUI(X);
+ if(s.k==='first'){
+  const i=el('input','txt');i.id='first';i.value=S.first||todo()[0]?.t||'';i.placeholder='写一件，或点下面的';i.maxLength=60;i.setAttribute('aria-label','第一件事');
+  i.onchange=()=>{S.first=i.value.trim();save()};i.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('go').click()};
+  const c=el('div','chips');(todo().length?todo().slice(0,5).map(x=>x.t):READY).forEach(r=>c.append(btn('chip',r,()=>{i.value=S.first=r;save()})));X.append(i,c);
+ }
+ if(s.k==='wash'){const c=el('div','chips');c.append(btn('chip','会后再洗',()=>{S.later=true;go(f,n+1)}));X.append(c)}
+ if(s.k==='till'){const c=el('div','chips');TILL.forEach(x=>c.append(btn('chip'+(x===S.till?' on':''),x,()=>{S.till=x;save();render()})));X.append(c)}
+ const old=Date.now()-S.since;if(s.m&&(!S.since||old>s.m*18e4+6e5))S.since=Date.now();
+ tick();
+}
+function tick(){
+ const f=open,s=f&&steps(f)[at(f)];if(!s)return;
+ let left,total;
+ if(s.k==='play'){const [h,m]=S.till.split(':').map(Number),e=lday();e.setHours(h,m,0,0);if(h<4)e.setDate(e.getDate()+1);left=e-Date.now();total=Math.max(e-S.since,1)}
+ else if(s.m){total=(tiny?2:s.m)*6e4;left=total-(Date.now()-S.since)}
+ $('timer').hidden=left==null;if(left==null)return;
+ $('time').textContent=left<=0?(s.k==='play'?`${S.till} 到了，打完这局就停`:'到点了，停在这就行'):(s.k==='play'?`玩到 ${S.till}，`:'')+(left>6e4?`还剩 ${left>=72e5?Math.floor(left/36e5)+' 小时 '+Math.floor(left%36e5/6e4):Math.ceil(left/6e4)} 分钟`:`还剩 ${Math.ceil(left/1e3)} 秒`);
+ $('bar').firstElementChild.style.width=Math.max(0,Math.min(100,left/total*100))+'%';
+}
+$('go').onclick=()=>{
+ const f=cur(),s=steps(f)[at(f)];
+ if(!s){if(f==='work'){S.done.work=1;S.subs=[];S.since=Date.now();save();render()}else if(F[f].next)change(F[f].next);return}
+ const i=$('first');if(s.k==='first'&&i)choose(i.value.trim(),f);
+ if(s.k==='wash')S.later=false;
+ logStep(f,s);
+ if((s.k==='do'||s.k==='sub')&&at(f)===steps(f).length-1)finish();
+ go(f,at(f)+1);
+};
+$('skip').onclick=()=>{const f=cur();const s=steps(f)[at(f)];if(s?.k==='wash')S.later=false;if(s&&(s.k==='do'||s.k==='sub'))logStep(f,s);go(f,at(f)+1)};
+$('back').onclick=()=>go(cur(),at(cur())-1);
+$('tiny').onclick=()=>{tiny=true;S.since=Date.now();render()};
+function dlg(t,fill){$('dlgT').textContent=t;$('dlgB').replaceChildren();fill($('dlgB'));$('dlg').showModal()}
+$('dlgX').onclick=()=>$('dlg').close();
+$('dlg').onclick=e=>{if(e.target===$('dlg'))$('dlg').close()};
+$('dlg').onclose=()=>{render();paint()};
+$('openAll').onclick=()=>dlg('全部步骤',b=>{const o=el('ol','all');b.append(o);allUI(o,true)});
+$('openFlow').onclick=()=>dlg('换流程',b=>{const o=el('ol','all');Object.keys(F).forEach(f=>{const li=el('li'),x=btn(f===cur()?'now':'','',()=>{change(f);$('dlg').close()});x.append(el('span','',F[f].n),el('em','',steps(f).length+' 步'));li.append(x);o.append(li)});b.append(o)});
+$('openList').onclick=()=>dlg('购物清单：亮着的要买',b=>{const x=el('div');b.append(x);listUI(x,true)});
+const typing=()=>document.activeElement?.tagName==='INPUT'||$('dlg').open;
+const timer=setInterval(()=>{const c=S.day!==key(lday())||cur()!==open;if(c&&!typing())render();else tick();if(view==='today'&&!typing()&&Date.now()-drawn>3e4)drawDay()},1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!typing()){render();paint()}});
+
+// ---- 清单 ----
+const uid=()=>Math.random().toString(36).slice(2,10);
+function todo(){return S.todos.filter(x=>!x.done)}
+function choose(txt,f){
+ let t=txt?todo().find(x=>x.t===txt):todo()[0];
+ if(txt&&!t&&!READY.includes(txt)){t={id:uid(),t:txt,steps:null,done:false};S.todos.unshift(t);split(t)}
+ if(t)S.todos=[t,...S.todos.filter(x=>x!==t)];
+ S.first=t?t.t:txt||READY[0];S.firstId=t?t.id:null;
+ if(f!=='evening')S.subs=t?.steps?[...t.steps]:[];
+}
+function finish(){const t=S.todos.find(x=>x.id===S.firstId);if(t)t.done=true;S.first='';S.firstId=null}
+async function split(t){
+ const id=t.id;$('splitS').textContent='正在拆…';
+ try{
+  const j=(await api('/api/split',{text:t.t})).tasks;
+  const i=S.todos.findIndex(x=>x.id===id);
+  if(i>=0){
+   S.todos.splice(i,1,...j.map((x,k)=>({id:k?uid():id,t:x.t,steps:x.steps,done:S.todos[i].done})));
+   if(S.firstId===id)S.first=j[0].t;
+   save();
+  }
+  $('splitS').textContent='';
+ }catch(e){$('splitS').textContent=`事情已记下，这次没拆成：${e.message}`}
+ if(!typing())render();drawList();
+}
+function drawList(){
+ const li=(x,i)=>{
+  const l=el('li'),c=btn('ck'+(x.done?' dn':''),'',()=>{x.done=!x.done;if(x.done&&S.firstId===x.id){S.first='';S.firstId=null}save();drawList()}),b=el('div');
+  c.setAttribute('aria-label',(x.done?'放回去：':'做完：')+x.t);b.append(el('strong','',x.t));
+  if(!x.done){
+   if(x.steps?.length){const o=el('ol');x.steps.forEach(y=>o.append(el('li','',y)));o.querySelectorAll('li').forEach(y=>y.style.cssText='display:list-item;border:0;padding:0');b.append(o)}
+   const a=el('div','act');
+   if(i)a.append(btn('','放到第一',()=>{S.todos=[x,...S.todos.filter(y=>y!==x)];S.first='';S.firstId=null;save();drawList()}));
+   a.append(btn('',x.steps?'重拆':'拆成小步',()=>split(x)));
+   a.append(btn('','删掉',()=>{S.todos=S.todos.filter(y=>y!==x);if(S.firstId===x.id){S.first='';S.firstId=null}save();drawList()}));
+   b.append(a);
+  }
+  l.append(c,b);return l};
+ const o=todo(),d=S.todos.filter(x=>x.done).slice(0,40);
+ $('todos').replaceChildren(...(o.length?o.map(li):[el('li','','')]));
+ if(!o.length){$('todos').firstChild.style.display='block';$('todos').firstChild.textContent='还没有。想到什么就说什么。'}
+ $('dones').replaceChildren(...d.map(li));$('doneBox').hidden=!d.length;
+}
+$('addT').onsubmit=e=>{e.preventDefault();const v=$('newTodo').value.trim();if(!v)return;const t={id:uid(),t:v,steps:null,done:false};S.todos.push(t);$('newTodo').value='';save();drawList();split(t)};
+
+// ---- 今天 ----
+let drawn=0;
+const d0=()=>{const d=lday();d.setHours(0,0,0,0);return d};
+const mm=x=>Math.round((new Date(x)-d0())/6e4), hm=m=>Math.floor(m/60)%24+':'+String(Math.round(m)%60).padStart(2,'0');
+const tkey=()=>{const d=lday(),w=d.getDay(),term=key(d)<=TERM_END;return w===6?'sat':w===0?'sun':term&&w===4?'thu':term&&w===5?'fri':'wd'};
+function meetHint(){
+ if(!meets)return'开完再点。今晚没会就直接跳过。';
+ const n=meets.filter(x=>x.s>=18*60&&x.e>mm(Date.now()));
+ return n.length?n.map(x=>`${hm(x.s)} ${x.t}`).join('；'):'日历上今晚没会了，直接跳过。';
+}
+function plan(){
+ let p=S.tpl[tkey()].map(x=>({...x,src:x}));
+ for(const m of meets||[]){p=p.flatMap(x=>m.e<=x.s||m.s>=x.e?[x]:[{...x,e:m.s},{...x,s:m.e}].filter(y=>y.e-y.s>=5));p.push({...m,c:'work'})}
+ return p.sort((a,b)=>a.s-b.s);
+}
+function actual(){
+ const g=rec||[],l=(S.log[S.day]||[]).map(x=>({...x,src:x})).filter(x=>x.e-x.s>=5&&!(x.p&&rec)&&!g.some(y=>Math.min(x.e,y.e)-Math.max(x.s,y.s)>(x.e-x.s)/2));
+ const r=S.run&&S.run.day===S.day?[{...S.run,e:Math.max(mm(Date.now()),S.run.s+1),run:1}]:[];
+ const out=[...g,...l,...r];
+ for(const x of out)if(x.c==='work')x.play=pc.reduce((q,y)=>q+(y.c==='fun'?Math.max(0,Math.min(x.e,y.e)-Math.max(x.s,y.s)):0),0);
+ for(const y of pc){ // 没记的空档用电脑活动补
+  let q=[y];for(const x of out)q=q.flatMap(z=>x.e<=z.s||x.s>=z.e?[z]:[{...z,e:x.s},{...z,s:x.e}].filter(w=>w.e>w.s));
+  out.push(...q.filter(z=>z.e-z.s>=10).map(z=>({...z,pc:1,t:'电脑：'+({work:'工作',fun:'玩'}[z.c]||'其他')})));
+ }
+ return out.sort((a,b)=>a.s-b.s);
+}
+const unsaved=()=>actual().filter(x=>x.src&&!x.p);
+function put(c,t,s,e,auto){
+ const L=S.log[S.day]??=[],z=L.at(-1);
+ if(auto&&z&&z.auto&&!z.p&&z.c===c&&z.t===t&&s-z.e<12)z.e=Math.max(z.e,e);else L.push({id:uid(),c,t,s,e,auto:!!auto});
+}
+function logStep(f,s){
+ if(['first','till','meet'].includes(s.k)||/坐好|接杯水|早饭还有|缺什么|组会进展|睡觉/.test(s.t)||S.run)return;
+ const [c,t]=s.k==='do'||s.k==='sub'?['work',S.first||'工作']:/玩/.test(s.t)?['fun','玩']:/溜达/.test(s.t)?['health','溜达']:/洗澡/.test(s.t)?['health','洗澡']:/mock/.test(s.t)?['work','mock interview']:/上课/.test(s.t)?['work','上课']:/采购/.test(s.t)?['life','采购']:['life',f==='evening'?'到家收拾':f==='home'&&!/下床|喝水|洗漱|早饭/.test(s.t)?'家务':'起床早饭'];
+ const now=Date.now(),max=s.m?s.m*18e4+6e5:10*36e5,from=now-Math.min(now-S.since,max);
+ if(now-from>3e4)put(c,t,mm(from),mm(now),true);
+}
+function drawDay(){
+ drawn=Date.now();
+ const n=mm(Date.now()),p=plan(),a=actual(),c=p.find(x=>x.s<=n&&x.e>n),name=x=>x.t||(x.c==='work'&&x.e>n?todo()[0]?.t||'清单第一件':CAT[x.c]?.[0]||'');
+ $('dayT').textContent=c?`现在：${CAT[c.c][0]}，到 ${hm(c.e)}`:'现在没安排';
+ const w=a.filter(x=>x.c==='work').reduce((q,x)=>q+x.e-x.s,0);
+ $('dayP').textContent=(c?name(c)+'。':'')+(w?`今天已经工作 ${w>=60?Math.floor(w/60)+' 小时 ':''}${w%60} 分钟。`:'');
+ const R=$('rec');R.replaceChildren();
+ if(S.run&&S.run.day===S.day)R.append(btn('plain',`停：${name(S.run)}，${hm(S.run.s)} 开始`,()=>{const r=S.run;S.run=null;if(n-r.s>=1)put(r.c,name(r),r.s,mm(Date.now()));save();drawDay()}));
+ else Object.keys(CAT).forEach(k=>R.append(btn(k,k==='health'?'开始锻炼':'开始'+CAT[k][0],()=>{S.run={c:k,t:k==='work'?todo()[0]?.t||'工作':k==='health'?'锻炼':CAT[k][0],s:mm(Date.now()),day:S.day};save();drawDay()})));
+ const all=[...p,...a],lo=Math.floor(Math.min(9*60,n,...all.map(x=>x.s))/60)*60,hi=Math.ceil(Math.max(25*60,...all.map(x=>x.e))/60)*60,H=hi-lo;
+ const ax=el('div');ax.style.cssText=`position:relative;height:${H}px`;
+ const lane=xs=>{const l=el('div','lane');l.style.height=H+'px';
+  for(let m=lo+60;m<hi;m+=60){const h=el('div','hr');h.style.top=m-lo+'px';l.append(h)}
+  xs.forEach(x=>{const b=el(x.src?'button':'div','blk '+(CAT[x.c]?x.c:'other')+(x.run?' run':'')+(x.pc?' pc':'')+(x.play>=20?' dot':'')+(x.e-x.s<40?' one':''));b.style.cssText=`top:${x.s-lo}px;height:${Math.max(x.e-x.s,4)}px;${x.e-x.s<22?'padding-block:0;font-size:13px;line-height:'+Math.max(x.e-x.s,4)+'px':''};min-height:0`;
+   if(x.e-x.s>=13)b.append(el('b','',name(x)),x.e-x.s>=40?el('div','',`${hm(x.s)}–${hm(x.e)}`):'');
+   b.title=`${hm(x.s)}–${hm(x.e)} ${name(x)}`+(x.play>=20?`，电脑上有 ${x.play} 分钟在玩`:'');if(x.src){b.setAttribute('aria-label',b.title+'，点开修改');b.onclick=()=>edit(x.src,xs===p?S.tpl[tkey()]:S.log[S.day],xs===p)}
+   l.append(b)});return l};
+ for(let m=lo+60;m<hi;m+=60){const t=el('span','tm',hm(m));t.style.top=m-lo+'px';ax.append(t)}
+ const nl=el('div');nl.id='nowline';nl.style.top=n-lo+'px';
+ $('lanes').replaceChildren(ax,lane(p),lane(a),nl);
+ const u=unsaved();$('pushCal').hidden=!u.length;$('pushCal').textContent=`存进 Time record（${u.length} 条）`;
+}
+function edit(x,arr,isP){
+ const nu=!arr.includes(x),v={...x};
+ dlg(nu?(isP?'加一块':'补一条'):(isP?'改模板':'改记录'),b=>{
+  const g=el('div','times'),mk=(id,l,m)=>{const w=el('label','',l),i=el('input','txt');i.type='time';i.id=id;i.value=hm(m).padStart(5,'0');w.append(i);g.append(w);return i};
+  const s=mk('edS','开始',v.s),e=mk('edE','结束',v.e),c=el('div','chips'),t=el('input','txt');
+  Object.keys(CAT).forEach(k=>{const q=btn('chip'+(k===v.c?' on':''),CAT[k][0],()=>{v.c=k;c.querySelectorAll('button').forEach(z=>z.classList.toggle('on',z===q))});c.append(q)});
+  t.id='edT';t.value=v.t;t.maxLength=60;t.placeholder=isP?'干啥（工作可以空着，用清单第一件）':'干了啥';t.setAttribute('aria-label','干啥');
+  const er=el('p','note'),num=q=>{const [h,m]=q.value.split(':').map(Number);return(h<4?h+24:h)*60+m};
+  b.append(g,c,t,er);if(isP)b.append(el('p','note',{wd:'改的是工作日模板，以后每个工作日都这样。',thu:'改的是周四模板。',fri:'改的是周五模板。',sat:'改的是周六模板。',sun:'改的是周日模板。'}[tkey()]));
+  b.append(btn('x','保存',()=>{const a=num(s),z=num(e);if(!(z>a)){er.textContent='结束要晚于开始。';return}Object.assign(x,{s:a,e:z,c:v.c,t:t.value.trim()||(isP?'':CAT[v.c][0])});delete x.auto;if(nu)arr.push(x);save();$('dlg').close()}));
+  if(!nu)b.append(btn('x','删掉',()=>{arr.splice(arr.indexOf(x),1);save();$('dlg').close()}));
+ });
+}
+const near=()=>Math.floor(mm(Date.now())/30)*30;
+$('addP').onclick=()=>edit({id:uid(),c:'work',t:'',s:near(),e:near()+60},S.tpl[tkey()],true);
+$('addA').onclick=()=>edit({id:uid(),c:'work',t:'',s:Math.max(near()-60,240),e:Math.max(near(),300)},S.log[S.day]??=[],false);
+
+function theme(){document.body.dataset.c=view==='now'?F[open].c:'day'}
+function paint(){if(view==='today')drawDay();if(view==='list')drawList()}
+function show(v){
+ view=['today','list'].includes(v)?v:'now';
+ $('vNow').hidden=view!=='now';$('vToday').hidden=view!=='today';$('vList').hidden=view!=='list';
+ document.querySelectorAll('#tabs button').forEach(b=>b.dataset.v===view?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+ render();paint();scrollTo(0,0);
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{location.hash=b.dataset.v;show(b.dataset.v)});
+addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(v!==view)show(v)});
+show(location.hash.slice(1));
+
+// ---- 日历和 ActivityWatch ----
+async function loadDay(){
+ const day=S.day;
+ try{
+  const d=await api('/api/day?date='+day);if(day!==S.day)return;
+  const f=x=>({...x,s:mm(x.s),e:mm(x.e)});
+  meets=d.meets.map(f);rec=d.rec.map(f);pc=d.pc.map(f);$('cal').textContent=d.note;
+  if(!typing()){paint();if(view==='now'&&steps(open)[at(open)]?.k==='meet')render()}
+ }catch{$('cal').textContent='日历和电脑活动暂时读不到。'}
+}
+$('pushCal').onclick=async()=>{
+ const b=$('pushCal'),xs=unsaved(),t=m=>{const x=d0();x.setMinutes(m);return x.toISOString()};b.disabled=true;let n=0,msg='';
+ try{for(const x of xs){b.textContent=`正在存 ${n+1}/${xs.length}`;await api('/api/record',{s:t(x.s),e:t(x.e),c:x.c,t:x.t});x.src.p=1;n++;save()}msg=`存好了 ${n} 条。`}
+ catch(e){msg=`存了 ${n} 条就停了：${e.message} 最后一条可能已经存进去，先看一眼再重试。`}
+ b.disabled=false;await loadDay();drawDay();$('cal').textContent=msg;
+};
+let last='';
+const poll=setInterval(()=>{if(!document.hidden){sync();if(last!==S.day){last=S.day;meets=rec=null;pc=[];loadDay()}}},4e3);
+const slow=setInterval(()=>{if(!document.hidden)loadDay()},6e4);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){sync();loadDay()}});
+last=S.day;sync();loadDay();
+}
+</script>
+</body></html>
