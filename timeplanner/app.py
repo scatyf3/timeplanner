@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hmac
+import http.client
 import json
 import re
 import socket
@@ -292,10 +293,46 @@ def _lan_ip() -> str:
             return socket.gethostname()
 
 
+def _ours(port: int) -> bool:
+    """Is a timeplanner app already serving on this port?"""
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        c.request("GET", "/icon.png")
+        r = c.getresponse()
+        return r.status == 200 and r.getheader("Content-Type") == "image/png"
+    except OSError:
+        return False
+
+
+def _dock_icon() -> None:
+    """macOS shows the Python rocket for a pywebview window; use the app's own icon instead."""
+    try:
+        from AppKit import NSApplication, NSImage
+        img = NSImage.alloc().initWithContentsOfFile_(str(WEB / "icon.png"))
+        NSApplication.sharedApplication().setApplicationIconImage_(img)
+    except Exception:  # noqa: BLE001 — cosmetic only
+        pass
+
+
+def _open_window(url: str) -> None:
+    import webview
+    webview.create_window("下一站", url, width=460, height=860, min_size=(360, 560))
+    webview.start(_dock_icon, private_mode=False)
+
+
 def run(port: int = 8737, lan: bool = False, browser: bool = False) -> int:
     try:
         srv = make_server("0.0.0.0" if lan else "127.0.0.1", port)
     except OSError as e:
+        if _ours(port) and not lan:
+            # Already running (e.g. opened again from the Dock): just open another window onto it.
+            url = f"http://127.0.0.1:{port}/?k={app_state.token()}"
+            try:
+                _open_window(url)
+            except ImportError:
+                import webbrowser
+                webbrowser.open(url)
+            return 0
         print(f"⚠️  端口 {port} 用不了（{e}）。可能已经开着一个，或换一个：timeplanner app --port {port + 1}")
         return 1
     url = f"http://127.0.0.1:{port}/?k={srv.RequestHandlerClass.token}"
@@ -316,8 +353,7 @@ def run(port: int = 8737, lan: bool = False, browser: bool = False) -> int:
             srv.serve_forever()
         else:
             threading.Thread(target=srv.serve_forever, daemon=True).start()
-            webview.create_window("下一站", url, width=460, height=860, min_size=(360, 560))
-            webview.start(private_mode=False)
+            _open_window(url)
     except KeyboardInterrupt:
         print()
     finally:
