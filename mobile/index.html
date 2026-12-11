@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>下一站 · 手机</title>
+<meta name="claude:search" content="一个手机上用的时间记录页：起床、到家吃饭洗澡这类生活块会一步一步带着做，每步有倒计时和「做不动」的最小版本；四个大按钮开始记录工作、杂务、健康或玩，停下就写进 Google 日历。下面是今天的两条时间线，左边是打算的，右边是真过的，红线是现在。像一张两条轨道的列车时刻表。">
+<style>
+/* VOICE: calm, quick, one-thumb; a tool opened twenty times a day.
+   IDEA: a two-track timetable for the day, like a station board: planned track, lived track, red line = now.
+   PICTURE: the live record buttons and the two lanes themselves, nothing decorative.
+   COLOUR and TYPE: the Time record calendar's own colours (blue work, banana chores, sage health, basil play) on ink or paper; system CJK sans, four sizes.
+   LAYOUT: one column, now + buttons on top, lanes below scroll to the red line. */
+:root{color-scheme:light dark;--bg:#f7f7f5;--card:#fff;--lane:#eceeef;--rule:#d5d9dd;--ink:#15181c;--quiet:#5d656e;--bad:#b3261e;--now:#e0262c;--work:#039be5;--life:#f6bf26;--health:#33b679;--fun:#0b8043;--other:#9aa3ad}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121417;--card:#1b1e23;--lane:#1f2329;--rule:#2f343b;--ink:#eef0f2;--quiet:#9aa3ad;--bad:#ff8a80}}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--bg:#121417;--card:#1b1e23;--lane:#1f2329;--rule:#2f343b;--ink:#eef0f2;--quiet:#9aa3ad;--bad:#ff8a80}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;overflow-x:clip}
+main{max-width:560px;margin:auto;padding:18px 16px 40px}
+#worked{font-weight:500;color:var(--quiet);font-size:14px;margin-inline-start:6px}
+.rec{margin-top:0;background:var(--card);border-radius:16px;padding:14px}
+input{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--lane);border:0;border-radius:10px;padding:11px 12px;min-height:44px}
+input:focus-visible,button:focus-visible{outline:3px solid var(--work);outline-offset:2px}
+.btns{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+button{-webkit-user-select:none;user-select:none;touch-action:manipulation;font:inherit;color:inherit;cursor:pointer;min-height:44px;border-radius:12px;border:0;background:none}
+.b{border:2px solid var(--c);font-weight:700;font-size:17px;padding:8px 4px}
+.b.on{background:var(--c);color:var(--on)}
+.b small{display:block;font-weight:500;font-size:13px}
+#stop{width:100%;margin-top:8px;background:var(--ink);color:var(--bg);font-weight:700}
+#msg{margin:8px 0 0;font-size:14px;color:var(--quiet);min-height:1.5em}
+#msg.bad{color:var(--bad)}
+#retry,#allow{margin-top:6px;border:2px solid var(--ink);padding:6px 14px}
+.heads{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);gap:8px;margin:22px 0 8px;font-weight:700}
+.lanes{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr);gap:8px}
+.lane{position:relative;background:var(--lane);border-radius:10px}
+.hr{position:absolute;inset-inline:0;border-top:1px solid var(--rule)}
+.tm{position:absolute;right:0;font-size:13px;color:var(--quiet);transform:translateY(-50%);font-variant-numeric:tabular-nums}
+.blk{position:absolute;inset-inline:3px;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;border-radius:7px;padding:2px 7px;font-size:13px;line-height:1.3;overflow:hidden;text-align:start;background:var(--c);color:var(--on);box-shadow:0 0 0 1px var(--lane);min-height:3px}
+.blk b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.blk.run{outline:3px solid var(--ink);outline-offset:-3px}
+.blk.wait{background:repeating-linear-gradient(135deg,var(--c) 0 6px,transparent 6px 12px);color:var(--ink);border:2px dashed var(--c)}
+#nowline{position:absolute;left:34px;right:0;border-top:3px solid var(--now);z-index:2;pointer-events:none}
+#nowline::before{content:"";position:absolute;left:-4px;top:-6px;width:9px;height:9px;border-radius:50%;background:var(--now)}
+.work{--c:var(--work);--on:#04131c}.life{--c:var(--life);--on:#1c1400}.health{--c:var(--health);--on:#03170d}.fun{--c:var(--fun);--on:#fff}.other{--c:var(--other);--on:#111}
+.flow{margin-top:0;margin-bottom:16px;background:var(--card);border-radius:16px;padding:14px}
+.fhead{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--quiet);font-weight:600}
+.frail{display:flex;align-items:center;height:18px;margin-top:8px}
+.frail i{flex:1;height:3px;background:var(--ink);opacity:.25}.frail i.d{opacity:1}
+.frail b{flex:none;width:10px;height:10px;border-radius:50%;border:2px solid var(--ink);opacity:.4}
+.frail b.d{background:var(--ink);opacity:1}.frail b.c{width:16px;height:16px;border-width:4px;opacity:1}
+#ftitle{margin:12px 0 4px;font-size:32px;line-height:1.12;text-wrap:balance}
+#fhint{margin:0;font-size:17px}
+#ftime{margin:10px 0 0;font-weight:700;font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{border:2px solid var(--ink);border-radius:22px;padding:4px 14px}.chip.on{background:var(--ink);color:var(--bg);font-weight:700}
+.chores{margin-top:12px;padding-top:12px;border-top:1px solid var(--rule)}
+.chores p{margin:0;font-size:14px;color:var(--quiet)}
+.chores .chip{border-color:var(--life)}.chores .chip small{color:var(--quiet);margin-inline-start:4px}
+.go{width:100%;min-height:58px;margin-top:12px;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:800;font-size:20px}
+.fsub{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.fsub button{border:2px solid var(--rule)}.fsub button:disabled{opacity:.35;cursor:default}
+footer{margin-top:16px;font-size:13px;color:var(--quiet);display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+footer button{min-height:32px;text-decoration:underline;text-underline-offset:3px;padding:0}
+@media (prefers-reduced-motion:no-preference){.b{transition:background .15s}}
+</style>
+</head>
+<body>
+<main>
+  <section class="flow" id="flow" aria-label="这一块的步骤" hidden>
+    <div class="fhead"><span id="fline"></span><span id="fcount"></span></div>
+    <div class="frail" id="frail" aria-hidden="true"></div>
+    <h2 id="ftitle" aria-live="polite"></h2>
+    <p id="fhint"></p>
+    <div class="chips" id="fextra"></div>
+    <p id="ftime"></p>
+    <button class="go" id="fgo">做完了</button>
+    <div class="fsub"><button id="ftiny">做不动</button><button id="fskip">跳过</button><button id="fback">上一步</button></div>
+  </section>
+  <section class="rec" aria-label="记录">
+    <input id="what" maxlength="80" placeholder="在干嘛（可选）" aria-label="在干嘛（可选）">
+    <div class="btns" id="btns"></div>
+    <div class="chores" id="chores" hidden><p>选一件，我带你一步步做，同时开始记时间：</p><div class="chips" id="chlist"></div></div>
+    <button id="stop" hidden></button>
+    <p id="msg" role="status"></p>
+    <button id="retry" hidden></button>
+    <button id="allow" hidden>允许读写 Google 日历</button>
+  </section>
+  <div class="heads"><span></span><span>打算的</span><span>真过的<span id="worked"></span></span></div>
+  <div class="lanes" id="lanes"></div>
+  <footer><span id="fresh"></span><button id="reload">刷新</button><span>记的时间写进 Google 日历「Time record」，Mac 那边按颜色认类别。</span></footer>
+</main>
+<script>
+(()=>{
+const CAL='Google Calendar';
+const CAT={work:['工作','7'],life:['杂务','5'],health:['健康','2'],fun:['玩','10']};
+const BY_COLOR={'7':'work','5':'life','2':'health','10':'fun'};
+const SB={main:'work',side:'work',life:'life',health:'health',fun:'fun'};
+// templates/day-templates.json（Mac 上改了模板，这里要同步改）
+const TPL={
+ weekday:[['09:00','10:00','life','起床、早饭、收拾 10 分钟'],['10:00','10:30','health','溜达或锻炼'],['10:30','11:00','main','mock 一题'],['11:00','13:00','main','清单第一件'],['13:00','14:00','life','午饭'],['14:00','18:00','main','接着做，或清单下一件'],['18:00','20:00','life','到家、晚饭、洗澡'],['20:00','24:30','fun','玩（有会先开会）']],
+ saturday:[['09:00','10:00','life','起床、早饭'],['10:00','20:00','life','出门，不排工作'],['20:00','24:30','fun','玩']],
+ sunday:[['09:00','10:00','life','起床、早饭'],['10:00','10:30','life','打扫 30 分钟'],['10:30','18:00','fun','玩'],['18:00','20:00','life','晚饭、洗澡'],['20:00','21:00','main','一件小任务']]};
+// 生活块的细步骤：照抄 timeplanner/web/index.html 的 stepsOf（写死，不用 Claude 生成；改的时候两边一起改）。
+// t 标题，m 分钟，h 提示，s 做不动时的最小版本，k 特殊类型，b 按钮字
+const up={t:'下床',m:1,h:'站起来就算完成。',s:'先把两只脚放到地上。'};
+const water={t:'喝水，换衣服',m:3,h:'穿手边那套就行。',s:'先喝一口水。'};
+const wash={t:'洗漱',m:10,h:'手机留在外面。',s:'只刷牙。'};
+const eat={t:'吃早饭',m:15,h:'拿最顺手的那样。',s:'拿一根香蕉或一盒酸奶。'};
+const bag={t:'拿包，出门',m:3,h:'电脑、充电器、钥匙。',s:'先把鞋穿上。'};
+const buy={t:'顺路采购',m:30,h:'只买缺的那几样。',s:'只买早饭那几样。'};
+const fridge={t:'东西放进冰箱',m:5,h:'放完就没事了。',s:'只放冷藏冷冻的。'};
+const shower={t:'现在去洗澡',m:15,h:'洗完就能玩了。',s:'先把毛巾拿进去。'};
+const TILL=['23:30','0:00','0:30','1:00'];
+const mon=d=>Math.floor(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5);
+const odd=d=>Math.floor((mon(d)+3)/7)%2;
+const bk=b=>b?(b.meet?'m':b.c)+b.s:'';
+function stepsOf(b){
+ if(!b||b.c==='work'||b.meet)return[];
+ const t=b.t||'',d=lday();
+ if(/起床|早饭/.test(t))return F.late===bk(b)?[up,water,{...wash,m:5,h:'刷牙洗脸就够。'},{t:'拿上早饭',m:5,h:'边走边吃也算数。',s:'先拿一样。'}]
+  :[up,water,wash,eat,...(/收拾/.test(t)?[{t:'收拾 10 分钟',m:10,h:'碗、台面、垃圾。到点就停，剩下的留给周末。',s:'只把垃圾拎到门口。'}]:[])];
+ if(/溜达|锻炼|运动/.test(t))return[d.getDay()===3?{t:'溜达，顺路补货',m:30,h:'带上垃圾。奶、水果、面包。',s:'下楼走 5 分钟就回来。'}
+  :{t:'出门溜达',m:20,h:'带上垃圾。下雨就去蹬椭圆仪。',s:'下楼走 5 分钟就回来。'}];
+ if(/到家|晚饭|洗澡/.test(t))return[{t:'放包，先别坐',m:1,h:'坐下就起不来了。',s:'把包放下就行。'},
+  {t:'垃圾和碗归位',m:5,h:'到点就停，剩下的留给早上。',s:'只收一个碗。'},
+  {t:'早饭还有吗？',m:1,h:'缺什么记一下，明天顺路买。',s:'打开冰箱看一眼。'},
+  {t:'吃晚饭',m:30,h:'离开屏幕吃。',s:'先吃几口。'},
+  {t:'洗澡',m:15,h:'今晚还有会，可以点「会后再洗」。',s:'先把毛巾拿进去。',k:'wash'},
+  {t:'明早第一件事',m:1,h:'想好一件小的，5 分钟能开始的那种，记进清单。',s:'想一件就行。',b:'想好了'}];
+ if(b.c==='fun'&&b.e>=22*60)return[...(F.later?[shower]:[]),{t:'玩到几点？',h:'选好再开。',k:'till',b:'开玩'},
+  {t:'玩',h:'到点了就打完这局。',k:'play',b:'收了'},{t:'关机，睡觉',h:'手机放远一点充电。',s:'先躺下，关灯。',b:'晚安'}];
+ if(/出门/.test(t))return[{t:'看一眼缺什么',m:3,h:'缺什么记一下。',s:'只看冰箱。'},bag,
+  {t:'出去玩',h:'今天不用干活。往回走的时候再点。',b:'准备回家了'},buy,fridge];
+ if(/打扫|家务|洗衣/.test(t))return[{t:'衣服扔进洗衣机',m:5,h:odd(d)?'这周连床单毛巾一起洗。':'这周只洗衣服。',s:'先把脏衣服堆到一起。'},
+  {t:'刷厕所',m:10,h:'马桶、台盆，别的不管。',s:'只倒洁厕剂。'},
+  odd(d)?{t:'清冰箱',m:15,h:'扔掉过期的，擦一层就行。',s:'只扔一样东西。'}:{t:'扫地拖地',m:15,h:'先扫看得见的地方。',s:'只扫床边。'}];
+ if(/采购|补货/.test(t))return[buy,fridge];
+ return[];
+}
+// 主动选的杂务：点「杂务」选一件，一步一步带着做，同时开始记时间。和上面一样写死，不现场生成。
+const CHORES=[
+ {id:'cook',t:'做饭',c:'life',steps:[
+  {t:'定吃什么',m:2,h:'冰箱里有什么做什么，一荤一素或者一锅出。',s:'就煮面，加个蛋。'},
+  {t:'洗菜、切菜',m:10,h:'要用的全切好再开火。',s:'只洗一样菜。'},
+  {t:'开火做',m:20,h:'等的时候把砧板和刀冲了。',s:'先烧上水。'},
+  {t:'装盘，擦一下灶台',m:3,h:'趁热最好擦。',s:'只关火。'},
+  {t:'吃饭',m:25,h:'离开屏幕吃。',s:'先吃几口。'},
+  {t:'锅碗洗掉或泡上',m:10,h:'当场洗最省事，不想洗就先泡上水。',s:'只把锅泡上。'}]},
+ {id:'kitchen',t:'打扫厨房',c:'life',steps:[
+  {t:'碗筷全部归位',m:5,h:'脏的进水槽，干净的放回柜子。',s:'只收台面上的碗。'},
+  {t:'洗碗',m:15,h:'先锅，再碗，筷子最后。',s:'只洗一个锅。'},
+  {t:'擦台面和灶台',m:5,h:'从里往外，擦到水槽。',s:'只擦灶台。'},
+  {t:'清水槽',m:3,h:'倒掉滤网里的残渣，冲一遍。',s:'只倒滤网。'},
+  {t:'扫厨房地面',m:5,h:'灶台前和水槽前最脏。',s:'只扫灶台前。'},
+  {t:'倒垃圾',m:3,h:'满了就系上拿走，换个新袋子。',s:'系上袋子放门口。'}]},
+ {id:'shower',t:'洗澡',c:'health',steps:[
+  {t:'拿睡衣和毛巾',m:2,h:'一次拿齐，进去就不用出来。',s:'先拿毛巾。'},
+  {t:'手机放外面充电',m:1,h:'不带进去。',s:'放远一点就行。'},
+  {t:'洗',m:12,h:'热水开好再进去。',s:'冲一下就算。'},
+  {t:'擦干，吹头发',m:8,h:'吹到半干就行。',s:'先穿上衣服。'},
+  {t:'脏衣服进篮子',m:1,h:'顺手的事。',s:'扔进篮子。'}]},
+ {id:'laundry',t:'洗衣服',c:'life',steps:[
+  {t:'衣服分一下',m:3,h:'深色浅色分开，毛巾单独一桶。',s:'全扔进去也行。'},
+  {t:'放进洗衣机，开机',m:3,h:'洗衣液一盖，选标准。',s:'只把衣服塞进去。'},
+  {t:'等它洗完',m:45,h:'去干别的，到点回来。',s:'记住几点回来。',b:'洗好了'},
+  {t:'拿出来晾或烘',m:10,h:'抖开再挂，少皱。',s:'先全拿出来。'},
+  {t:'收上一批，叠好放回',m:10,h:'叠不动的先挂起来。',s:'只收袜子和内衣。'}]},
+ {id:'room',t:'打扫房间',c:'life',steps:[
+  {t:'地上的东西捡起来',m:5,h:'衣服进篮子，垃圾进袋子，别的先放床上。',s:'只捡衣服。'},
+  {t:'清桌面',m:5,h:'不用的放回原处，垃圾扔掉。',s:'清出放电脑那一块。'},
+  {t:'床上的东西归位，铺床',m:5,h:'被子拉平就行。',s:'把被子拉平。'},
+  {t:'吸尘或扫地',m:10,h:'先扫看得见的地方，床底下不管。',s:'只扫床边。'},
+  {t:'倒垃圾，开窗',m:3,h:'通风 10 分钟。',s:'系上垃圾袋。'}]},
+ {id:'sheets',t:'换床单',c:'life',steps:[
+  {t:'拆床单被套枕套',m:5,h:'全扔进洗衣机。',s:'只拆枕套。'},
+  {t:'铺上干净的',m:10,h:'先床单，再被套，枕套最后。',s:'只铺床单。'},
+  {t:'旧的开洗',m:3,h:'洗完记得晾。',s:'塞进洗衣机就行。'}]},
+ {id:'trash',t:'倒垃圾',c:'life',steps:[
+  {t:'各屋垃圾收到一起',m:3,h:'厨房、厕所、桌下。',s:'只拿厨房那袋。'},
+  {t:'拿下楼',m:5,h:'顺手分一下可回收的。',s:'先放门口。'},
+  {t:'套上新袋子',m:1,h:'下次就不用找了。',s:'只套厨房的。'}]},
+ {id:'shop',t:'采购',c:'life',steps:[
+  {t:'看一眼缺什么',m:3,h:'冰箱、早饭、纸巾、洗衣液。',s:'只看冰箱。'},buy,fridge]},
+];
+const CH=Object.fromEntries(CHORES.map(x=>[x.id,x]));
+const $=id=>document.getElementById(id);
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const p2=n=>String(n).padStart(2,'0');
+const local=ms=>{const d=new Date(ms);return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`};
+const lday=()=>{const d=new Date(Date.now()-4*36e5);d.setHours(0,0,0,0);return d}; // 凌晨 4 点才换天
+const mm=t=>Math.round((new Date(t)-lday())/6e4);
+const hm=m=>Math.floor(m/60)%24+':'+p2(((Math.round(m)%60)+60)%60);
+const mins=s=>{const [h,m]=s.split(':').map(Number);return h*60+m};
+const dur=ms=>{const m=Math.max(0,Math.floor(ms/6e4));return m>=60?`${Math.floor(m/60)}h${p2(m%60)}`:`${m}min`};
+
+let F={day:'',done:{},since:0,later:false,late:'',till:'0:30'}, tiny=false;
+let recCal=null, meets=[], recs=[], run=null, pending=[], db=null, uid=null, mcp=null, fresh=0, centered=false;
+const S={msg:'',bad:false};
+
+function say(t,bad){S.msg=t;S.bad=!!bad;$('msg').textContent=t;$('msg').className=bad?'bad':''}
+function errText(e,what){
+ const c=e&&e.code;
+ if(c==='needs_reauth')return`Google 日历要重新连接：claude.ai 设置 → 连接器。`;
+ if(c==='server_not_connected'||c==='selection_required')return`先在 claude.ai 设置 → 连接器里连上 Google 日历。`;
+ if(c==='not_in_manifest'||c==='approval_required')return`这个页面还没被允许用 Google 日历，点下面的按钮允许。`;
+ if(c==='blocked_by_policy')return`Google 日历的这个功能在这里用不了。`;
+ if(c==='server_unavailable'||c==='upstream_error')return`${what}：Google 日历暂时没回应。`;
+ return`${what}：${(e&&e.message)||'出错了'}`;
+}
+
+// ---- 两条时间线（和 Mac 的「今天」页同一套规则）----
+function plan(){
+ const w=lday().getDay(),kind=w===6?'saturday':w===0?'sunday':'weekday';
+ let p=TPL[kind].map(([a,b,k,t])=>({s:mins(a),e:mins(b),c:SB[k],t}));
+ for(const m of meets){
+  p=p.flatMap(x=>m.e<=x.s||m.s>=x.e?[x]:[{...x,e:m.s},{...x,s:m.e}].filter(y=>y.e-y.s>=5));
+  p.push({...m,c:'work',meet:1});
+ }
+ return p.sort((a,b)=>a.s-b.s);
+}
+function actual(){
+ const n=mm(Date.now());
+ const w=pending.filter(x=>!recs.some(r=>Math.abs(r.s-mm(x.s))<=1&&r.t===x.t)).map(x=>({s:mm(x.s),e:mm(x.e),c:x.c,t:x.t,wait:1}));
+ const r=run?[{s:Math.max(mm(run.s),0),e:Math.max(n,mm(run.s)+1),c:run.c,t:run.t,run:1}]:[];
+ return [...recs,...w,...r].sort((a,b)=>a.s-b.s);
+}
+function toBlocks(evs,isRec){
+ const lo=lday().getTime()+4*36e5,hi=lo+864e5,out=[];
+ for(const e of evs||[]){
+  if(e.status==='cancelled'||!e.start?.dateTime||!e.end?.dateTime)continue;
+  if((e.attendees||[]).some(a=>a.self&&a.responseStatus==='declined'))continue;
+  const s=new Date(e.start.dateTime).getTime(),f=new Date(e.end.dateTime).getTime();
+  if(f<=lo||s>=hi)continue;
+  let c='work';
+  if(isRec){const tag=/^\[(main|side|life|health|fun)\]/.exec(e.summary||'');c=BY_COLOR[e.colorId]||(tag?SB[tag[1]]:'other')}
+  out.push({s:mm(s),e:mm(f),c,t:String(e.summary||'')});
+ }
+ return out;
+}
+
+// ---- 画 ----
+function render(){
+ renderFlow();
+ const now=new Date(),n=mm(now),p=plan(),a=actual();
+ const worked=a.filter(x=>x.c==='work').reduce((q,x)=>q+x.e-x.s,0);
+ $('worked').textContent=worked?`工作 ${dur(worked*6e4)}`:'';
+ const B=$('btns');B.replaceChildren();
+ for(const k of Object.keys(CAT)){
+  const b=el('button','b '+k+(run&&run.c===k?' on':''));b.append(CAT[k][0]);
+  if(run&&run.c===k)b.append(el('small','',dur(Date.now()-run.s)));else if(k==='life')b.append(el('small','','选一件'));
+  b.setAttribute('aria-pressed',run&&run.c===k?'true':'false');
+  b.onclick=()=>k==='life'?($('chores').hidden?openChores():($('chores').hidden=true)):start(k);B.append(b);
+ }
+ $('stop').hidden=!run;if(run)$('stop').textContent=`■ 停，存进日历`;
+ const waiting=pending.filter(x=>!recs.some(r=>Math.abs(r.s-mm(x.s))<=1&&r.t===x.t));
+ $('retry').hidden=!waiting.length;$('retry').textContent=`再存一次（${waiting.length} 段没写上）`;
+ // lanes
+ const all=[...p,...a],lo=Math.floor(Math.min(9*60,n,...all.map(x=>x.s))/60)*60,hi=Math.ceil(Math.max(25*60,n,...all.map(x=>x.e))/60)*60,K=0.9,H=(hi-lo)*K;
+ const ax=el('div');ax.style.cssText=`position:relative;height:${H}px`;
+ for(let m=lo+60;m<hi;m+=60){const t=el('span','tm',hm(m));t.style.top=(m-lo)*K+'px';ax.append(t)}
+ const lane=xs=>{const l=el('div','lane');l.style.height=H+'px';
+  for(let m=lo+60;m<hi;m+=60){const h=el('div','hr');h.style.top=(m-lo)*K+'px';l.append(h)}
+  for(const x of xs){
+   const h=(x.e-x.s)*K,b=el('button','blk '+(CAT[x.c]?x.c:'other')+(x.run?' run':'')+(x.wait?' wait':''));
+   b.style.top=(x.s-lo)*K+'px';b.style.height=Math.max(h,3)+'px';
+   if(h<24){b.style.paddingBlock='0';b.style.lineHeight=Math.max(h,3)+'px'}
+   const name=x.t||CAT[x.c]?.[0]||'';
+   if(h>=14)b.append(el('b','',name));
+   if(h>=40)b.append(el('span','',`${hm(x.s)}–${hm(x.e)}`));
+   const label=`${hm(x.s)}–${hm(x.e)} ${name}${x.wait?'（还没写进日历）':''}${x.run?'（正在记）':''}`;
+   b.setAttribute('aria-label',label);b.onclick=()=>say(label);
+   l.append(b);
+  }
+  return l};
+ const nl=el('div');nl.id='nowline';nl.style.top=(n-lo)*K+'px';
+ $('lanes').replaceChildren(ax,lane(p),lane(a),nl);
+ if(!centered&&fresh){centered=true;requestAnimationFrame(()=>nl.scrollIntoView({block:'center'}))}
+ $('fresh').textContent=fresh?`日历 ${Math.max(0,Math.round((Date.now()-fresh)/6e4))} 分钟前读的`:'日历还没读到';
+}
+
+// ---- 这一块一步一步（和 Mac 下一站「现在」页同一套）----
+const dkey=()=>{const d=lday();return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`};
+function roll(){const k=dkey();if(F.day!==k)F={day:k,done:{},since:Date.now(),later:false,late:'',till:F.till||'0:30'}}
+const at=k=>F.done[k]||0;
+let flowSave=Promise.resolve();
+function saveFlow(){
+ const snap=JSON.parse(JSON.stringify(F));
+ try{localStorage.setItem('nextstop-flow',JSON.stringify(snap))}catch{}
+ if(db&&uid)flowSave=flowSave.then(()=>db.collection('data/users/'+uid).doc('flow').set(snap)).catch(()=>{});
+}
+function go(k,i){F.done[k]=Math.max(0,i);F.since=Date.now();tiny=false;saveFlow();render()}
+const fmt=l=>l>6e4?(l>=72e5?Math.floor(l/36e5)+' 小时 '+Math.floor(l%36e5/6e4):Math.ceil(l/6e4))+' 分钟':Math.ceil(l/1e3)+' 秒';
+function flowBlock(){const n=mm(Date.now());return plan().find(x=>x.s<=n&&x.e>n)||null}
+// 现在带着做的：主动选的杂务优先，否则是模板里这一块的步骤
+function flowNow(){
+ if(F.chore&&CH[F.chore.id]){const ch=CH[F.chore.id];return{ch,ss:ch.steps,i:F.chore.i,line:`${CAT[ch.c][0]} · ${ch.t}`}}
+ const b=flowBlock();return{b,ss:stepsOf(b),i:at(bk(b)),line:b?`${hm(b.s)}–${hm(b.e)} ${b.t}`:''};
+}
+const choreRunning=()=>!!(F.chore&&run&&run.s===F.chore.run);
+function step(n){const f=flowNow();if(f.ch){F.chore.i=Math.max(0,n);F.since=Date.now();tiny=false;saveFlow();render()}else go(bk(f.b),n)}
+function renderFlow(){
+ roll();
+ const b0=flowBlock(),n=mm(Date.now());
+ if(b0&&/起床|早饭/.test(b0.t)&&!at(bk(b0))&&F.late!==bk(b0)&&n>b0.s+(b0.e-b0.s)*.6){F.late=bk(b0);saveFlow()} // 起床那块过了六成还没开始：走快线
+ const f=flowNow(),ss=f.ss,i=f.i,s=ss[i],X=$('fextra');
+ $('flow').hidden=!ss.length;if(!ss.length)return;
+ X.replaceChildren();
+ $('fline').textContent=f.line;
+ $('frail').innerHTML=ss.map((_,j)=>(j?`<i class="${j<=i?'d':''}"></i>`:'')+`<b class="${j===i?'c':j<i?'d':''}"></b>`).join('');
+ $('fskip').textContent='跳过';
+ if(!s){
+  if(f.ch){
+   const on=choreRunning();
+   $('fcount').textContent='做完了';$('ftitle').textContent=`${f.ch.t}，做完了`;
+   $('fhint').textContent=`用了 ${dur(Date.now()-F.chore.start)}。`+(on?'停下就存进日历。':'');
+   $('fgo').hidden=false;$('fgo').textContent=on?'停，存进日历':'收起';
+   $('fskip').textContent='再来一件';$('fskip').disabled=false;$('ftiny').disabled=true;$('fback').disabled=false;
+   return ftick();
+  }
+  const nx=plan().find(x=>x.s>=f.b.e);
+  $('fcount').textContent='这块做完了';$('ftitle').textContent='这块做完了';
+  $('fhint').textContent=nx?`下一块：${hm(nx.s)} ${nx.t}。`:'今天的安排都过了。';
+  $('fgo').hidden=true;$('ftiny').disabled=$('fskip').disabled=true;$('fback').disabled=false;
+  return ftick();
+ }
+ $('fcount').textContent=`第 ${i+1} / ${ss.length} 步`;
+ $('ftitle').textContent=tiny?s.s:s.t;
+ $('fhint').textContent=tiny?'做到这里就算完成。':s.h;
+ $('fgo').hidden=false;$('fgo').textContent=s.b||'做完了';
+ $('fback').disabled=!i;$('fskip').disabled=false;$('ftiny').disabled=!s.s||tiny;
+ const chip=(t,on,fn)=>{const c=el('button','chip'+(on?' on':''),t);c.onclick=fn;X.append(c)};
+ if(!f.ch&&s.k==='wash'&&meets.some(x=>x.s>=n))chip('会后再洗',false,()=>{F.later=true;step(i+1)});
+ if(s.k==='till')TILL.forEach(x=>chip(x,x===F.till,()=>{F.till=x;saveFlow();renderFlow()}));
+ if(f.ch)chip('不做了',false,()=>{F.chore=null;saveFlow();render()});
+ const old=Date.now()-F.since;if(s.m&&(!F.since||old>s.m*18e4+6e5)){F.since=Date.now();saveFlow()}
+ ftick();
+}
+function ftick(){
+ if($('flow').hidden)return;
+ const f=flowNow(),s=f.ss[f.i];let txt='';
+ if(s?.k==='play'){const [h,m]=F.till.split(':').map(Number),e=lday();e.setHours(h,m,0,0);if(h<4)e.setDate(e.getDate()+1);const l=e-Date.now();txt=l<=0?`${F.till} 到了，打完这局就停`:`玩到 ${F.till}，还剩 ${fmt(l)}`}
+ else if(s&&(tiny||s.m)){const l=(tiny?2:s.m)*6e4-(Date.now()-F.since);txt=l<=0?'到点了，停在这就行':`还剩 ${fmt(l)}`}
+ else if(!f.ch&&f.b){const l=lday().getTime()+f.b.e*6e4-Date.now();txt=l<=0?`${hm(f.b.e)} 到了`:`到 ${hm(f.b.e)}，还剩 ${fmt(l)}`}
+ $('ftime').textContent=txt;
+}
+$('fgo').onclick=()=>{
+ const f=flowNow(),s=f.ss[f.i];
+ if(!s&&f.ch){const on=choreRunning();F.chore=null;saveFlow();on?stopRec():render();return}
+ if(s?.k==='wash')F.later=false;step(f.i+1);
+};
+$('fskip').onclick=()=>{
+ const f=flowNow(),s=f.ss[f.i];
+ if(!s&&f.ch){F.chore=null;saveFlow();render();openChores();return}
+ if(s?.k==='wash')F.later=false;step(f.i+1);
+};
+$('fback').onclick=()=>{const f=flowNow();step(f.i-1)};
+$('ftiny').onclick=()=>{tiny=true;F.since=Date.now();saveFlow();renderFlow()};
+// 杂务：选一件
+function openChores(){
+ const L=$('chlist');L.replaceChildren();
+ for(const ch of CHORES){
+  const b=el('button','chip',ch.t);b.append(el('small','',`约 ${ch.steps.reduce((q,x)=>q+(x.m||0),0)} 分`));
+  b.onclick=()=>pickChore(ch.id);L.append(b);
+ }
+ const o=el('button','chip','其他，只记时间');o.onclick=()=>{$('chores').hidden=true;start('life')};L.append(o);
+ $('chores').hidden=false;$('chores').scrollIntoView({block:'nearest'});
+}
+async function pickChore(id){
+ const ch=CH[id],t=$('what').value.trim()||ch.t;$('chores').hidden=true;
+ await start(ch.c,t);
+ if(run&&run.t===t&&run.c===ch.c){F.chore={id,i:0,start:Date.now(),run:run.s};F.since=Date.now();tiny=false;saveFlow();render();$('flow').scrollIntoView({block:'start'})}
+}
+setInterval(ftick,1e3);
+
+// ---- 记录：开始 / 切换 / 停，停下的那段写进 Time record ----
+async function saveRun(){
+ try{
+  if(db&&uid){const d=db.collection('data/users/'+uid).doc('run');run?await d.set(run):await d.delete()}
+  else localStorage.setItem('nextstop-run',JSON.stringify(run));
+ }catch(e){say('正在记的这段没存上，关掉页面前别忘了停。',true)}
+}
+async function savePending(x,gone){
+ try{
+  if(db&&uid){const d=db.collection('data/users/'+uid+'/lists/pending').doc('p'+x.s);gone?await d.delete():await d.set(x)}
+  else localStorage.setItem('nextstop-pending',JSON.stringify(pending));
+ }catch{}
+}
+async function write(seg){
+ if(!mcp){say('这里连不上 Google 日历，这段先记在这里，之后点「再存一次」。',true);return false}
+ if(!recCal){say('还没找到「Time record」日历，这段先记在这里，找到后点「再存一次」。',true);return false}
+ try{
+  await mcp.callTool(CAL,'create_event',{calendarId:recCal,summary:seg.t,startTime:local(seg.s),endTime:local(seg.e),colorId:CAT[seg.c][1],description:'手机记录（下一站）'});
+  pending=pending.filter(x=>x!==seg);await savePending(seg,true);
+  mcp.invalidate(CAL,'list_events').catch(()=>{});
+  return true;
+ }catch(e){say(errText(e,'没写进日历')+' 这段先留着，点「再存一次」。',true);return false}
+}
+async function closeSeg(){
+ if(!run)return null;
+ const seg={c:run.c,t:run.t,s:run.s,e:Date.now()};
+ if(seg.e-seg.s<60e3)return null; // 不到一分钟：点错了，不记
+ pending.push(seg);await savePending(seg);
+ return seg;
+}
+let busy=false;
+async function start(k,title){
+ if(busy)return;busy=true;
+ try{
+  const typed=title||$('what').value.trim();
+  if(run&&run.c===k&&(!typed||typed===run.t)){say(`已经在记${CAT[k][0]}了。`);return}
+  const seg=await closeSeg();
+  run={c:k,t:typed||CAT[k][0],s:Date.now()};$('what').value='';
+  if(F.chore){F.chore=null;saveFlow()}
+  await saveRun();render();
+  if(seg&&await write(seg))say(`存好了「${seg.t}」，开始${run.t}。`);else if(!seg)say(`开始${run.t}。`);
+ }finally{busy=false;render()}
+}
+async function stopRec(){
+ if(busy)return;busy=true;
+ try{const seg=await closeSeg();run=null;if(F.chore){F.chore=null;saveFlow()}await saveRun();render();
+  if(seg&&await write(seg))say(`存好了「${seg.t}」，${dur(seg.e-seg.s)}。`);else if(!seg)say('不到一分钟，没记。');
+ }finally{busy=false;render()}
+}
+$('stop').onclick=stopRec;
+$('retry').onclick=async()=>{ // 先重读日历：上次可能其实写进去了
+ if(busy)return;busy=true;say('正在重新存…');
+ try{
+  await loadRecs(true);
+  for(const x of [...pending]){
+   if(recs.some(r=>Math.abs(r.s-mm(x.s))<=1&&r.t===x.t)){pending=pending.filter(y=>y!==x);await savePending(x,true);continue}
+   if(!await write(x))return;
+  }
+  say('都存好了。');await loadRecs(true);
+ }finally{busy=false;render()}
+};
+$('what').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();start(run?run.c:'work')}});
+
+// ---- 读日历 ----
+function win(){const lo=lday().getTime()+4*36e5;return{startTime:local(lo),endTime:local(lo+864e5),orderBy:'startTime',pageSize:250}}
+async function findCal(){
+ const r=await mcp.callTool(CAL,'list_calendars',{},{cache:{staleTime:864e5,gcTime:864e5}});
+ const cs=r.payload?.calendars||[];
+ const c=cs.find(x=>/^time record$/i.test(x.summary||''))||cs.find(x=>/time record|actual/i.test(x.summary||''));
+ return c?c.id:null;
+}
+async function loadRecs(force){
+ if(!recCal)return;
+ const r=await mcp.callTool(CAL,'list_events',{calendarId:recCal,...win()},{cache:force?{refresh:true,staleTime:6e4}:{staleTime:6e4}});
+ recs=toBlocks(r.payload?.events,true);fresh=r.cache?.storedAt||Date.now();
+}
+let unwatch=[];
+function watchDay(){
+ unwatch.forEach(f=>f());unwatch=[];
+ const on=(set,isRec)=>ev=>{
+  if(ev.type==='data'){set(toBlocks(ev.result.payload?.events,isRec));fresh=ev.result.cache?.storedAt||Date.now();render();return}
+  const c=ev.error?.code;
+  if(['needs_reauth','server_not_connected','not_in_manifest','blocked_by_policy','approval_required'].includes(c)){set([]);showAllow(c)}
+  say(errText(ev.error,isRec?'读 Time record 出错':'读会议出错'),true);render();
+ };
+ unwatch.push(mcp.watchTool(CAL,'list_events',{...win()},on(v=>meets=v,false),{cache:{staleTime:6e4},refetchInterval:3e5}));
+ if(recCal)unwatch.push(mcp.watchTool(CAL,'list_events',{calendarId:recCal,...win()},on(v=>recs=v,true),{cache:{staleTime:6e4},refetchInterval:12e4}));
+}
+function showAllow(c){
+ if(c!=='approval_required'&&c!=='not_in_manifest')return;
+ const b=$('allow');b.hidden=false;
+ b.onclick=async()=>{try{recCal=recCal||await findCal();b.hidden=true;watchDay();say('好了。')}catch(e){say(errText(e,'还是不行'),true)}};
+}
+$('reload').onclick=()=>{mcp?(mcp.invalidate(CAL,'list_events').catch(()=>{}),loadRecs(true).then(render).catch(e=>say(errText(e,'刷新失败'),true))):location.reload()};
+
+// ---- 启动 ----
+async function boot(){
+ render();
+ try{run=JSON.parse(localStorage.getItem('nextstop-run')||'null');pending=JSON.parse(localStorage.getItem('nextstop-pending')||'[]');F={...F,...JSON.parse(localStorage.getItem('nextstop-flow')||'{}')}}catch{}
+ render();
+ if(!window.claude){say('要在 Claude 里打开这个页面，才能读写 Google 日历。',true);return}
+ const [m,d,u]=await Promise.all([claude.use('mcp'),claude.use('db'),claude.use('user')]);
+ mcp=m;
+ if(d&&u){
+  try{
+   uid=await u.id();db=d;
+   const t=setTimeout(()=>say('记录状态读得有点慢…'),1e4);
+   const [rs,ps,fs]=await Promise.all([db.collection('data/users/'+uid).doc('run').get(),db.collection('data/users/'+uid+'/lists/pending').get(),db.collection('data/users/'+uid).doc('flow').get()]);
+   if(fs.exists){const f=fs.data();if(f.day>=F.day)F={...F,...JSON.parse(JSON.stringify(f))}}
+   clearTimeout(t);
+   if(rs.exists)run={...rs.data()};else if(run&&!rs.metadata?.fromCache)await saveRun(); // 之前只存在这台设备上的那段搬过去
+   pending=[...pending.filter(x=>!ps.docs.some(z=>z.data().s===x.s)),...ps.docs.map(z=>({...z.data()}))];
+   db.collection('data/users/'+uid).doc('run').onSnapshot(s=>{if(!busy){run=s.exists?{...s.data()}:null;render()}});
+  }catch{db=null;say('记录状态只存在这台设备上。')}
+ }
+ render();
+ if(!mcp){say('这里用不了 Google 日历（要在 claude.ai 或 Claude app 里打开）。',true);return}
+ try{recCal=await findCal();if(!recCal)say('没找到叫「Time record」的日历，会议照常显示，记录先存在这里。',true)}
+ catch(e){say(errText(e,'读日历列表出错'),true);showAllow(e.code)}
+ watchDay();
+}
+setInterval(render,3e4);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+boot();
+})();
+</script>
+</body>
+</html>
