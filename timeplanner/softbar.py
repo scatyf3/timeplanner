@@ -13,8 +13,9 @@ Soft prompts, never blocks:
 Closing the bar does not stop the recording: the running segment lives in data/running.json,
 so reopening the bar (or `timeplanner rec stop`) picks it up. Drag to move; position is remembered.
 Right-click: collapse to a small pill (or double-click the bar), tuck it into the menu bar icon, turn
-always-on-top off/on — all remembered. The menu bar dot (Windows: tray) shows the bucket being recorded and
-its menu switches buckets / stops / brings the bar back.
+always-on-top off/on — all remembered. The menu bar dot (Windows: tray) shows the bucket being recorded. Clicking
+it opens today's timeline with start / stop buttons (daypanel.py); right-click (Windows: also) is the old menu that
+switches buckets / stops / brings the bar back.
 Auto-stop (core/running.autostop_reason): a main/side/fun segment ends by itself when the computer sleeps
 (ended at the last tick before the gap), sits idle 20 min (ended when input stopped), or the bar was gone
 (ended at its last heartbeat). Life/health keep running — you're away from the computer for those.
@@ -29,9 +30,10 @@ from __future__ import annotations
 import datetime as dt
 import sys
 import threading
+import time
 
-from PySide6.QtCore import QPoint, QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
+from PySide6.QtCore import QPoint, QRect, QSettings, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QCursor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu,
                                QPushButton, QSystemTrayIcon, QWidget)
 
@@ -121,6 +123,12 @@ class SoftBar(QWidget):
         self.stop_btn.setToolTip("停止记录")
         self.stop_btn.clicked.connect(self.stop)
         row.addWidget(self.stop_btn)
+        # today's timeline (daypanel.py), also on the menu bar dot; this one can't be pushed behind the notch
+        self.today_btn = QPushButton("今天 ▾")
+        self.today_btn.setToolTip("今天的时间线：打算的 / 真过的")
+        self.today_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.today_btn.clicked.connect(lambda: self.toggle_panel(self.today_btn))
+        row.addWidget(self.today_btn)
 
         # the wind-down question replaces the bucket row's message area while it's asked
         self.yes_btn = QPushButton("好，先收尾")
@@ -184,6 +192,9 @@ class SoftBar(QWidget):
                 f"QPushButton:hover {{ background:{hexc}; color:#111; }}")
         self.stop_btn.setStyleSheet(f"QPushButton {{ color:{INK}; background:transparent; border:1px solid {QUIET};"
                                     " border-radius:6px; padding:3px 8px; }")
+        self.today_btn.setStyleSheet(f"QPushButton {{ color:{INK}; background:rgba(255,255,255,0.10); border:none;"
+                                     " border-radius:6px; padding:3px 10px; }"
+                                     "QPushButton:hover { background:rgba(255,255,255,0.20); }")
         for w in (self.yes_btn, self.no_btn):
             w.setStyleSheet("QPushButton { color:#111; background:#f6bf26; border:none; border-radius:6px;"
                             " padding:3px 8px; }")
@@ -482,7 +493,8 @@ class SoftBar(QWidget):
 
     def contextMenuEvent(self, e) -> None:  # noqa: N802
         menu = QMenu(self)
-        items = (("展开" if self._collapsed else "收起成小条（双击条也行）", lambda: self._set_collapsed(not self._collapsed)),
+        items = (("今天的时间线", lambda: self.toggle_panel(self.today_btn)),
+                 ("展开" if self._collapsed else "收起成小条（双击条也行）", lambda: self._set_collapsed(not self._collapsed)),
                  ("取消置顶" if self._on_top else "置顶", self._toggle_on_top),
                  *((("收进菜单栏", self.tuck),) if getattr(self, "tray", None) else ()),
                  ("刷新", self.refresh), ("回到屏幕顶部", self._reset_pos), ("退出（不停止记录）", QApplication.quit))
@@ -500,9 +512,11 @@ class SoftBar(QWidget):
         self.tray = QSystemTrayIcon(self)
         self._tray_menu = QMenu()
         self._tray_menu.aboutToShow.connect(self._fill_tray_menu)
-        self.tray.setContextMenu(self._tray_menu)
+        if sys.platform != "darwin":
+            # macOS pops a context menu on every click, which would hide the panel; there it's right-click only.
+            self.tray.setContextMenu(self._tray_menu)
         self.tray.activated.connect(self._tray_clicked)
-        self._tray_key = None
+        self._tray_key = ""          # not None: "not recording" (key None) must still paint the empty ring
         self._update_tray()
         self.tray.show()
 
@@ -512,6 +526,8 @@ class SoftBar(QWidget):
         r = running.current()
         head = m.addAction(self._status_line())
         head.setEnabled(False)
+        if not (self._panel and self._panel.isVisible()):
+            m.addAction("今天的时间线").triggered.connect(self.toggle_panel)
         m.addSeparator()
         for b in BUCKET_ORDER:
             act = m.addAction(("● " if r and r.bucket == b else "   ") + BUCKET_LABEL[b])
@@ -525,8 +541,39 @@ class SoftBar(QWidget):
         m.addAction("退出（不停止记录）").triggered.connect(QApplication.quit)
 
     def _tray_clicked(self, reason) -> None:
-        if reason == QSystemTrayIcon.ActivationReason.Trigger and sys.platform != "darwin":
-            self.untuck() if not self.isVisible() else self.tuck()   # Windows: left-click toggles the bar
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.toggle_panel()
+        elif reason == QSystemTrayIcon.ActivationReason.Context and sys.platform == "darwin":
+            self._tray_menu.popup(QCursor.pos())
+
+    _panel = None
+
+    @property
+    def panel(self):
+        if self._panel is None:
+            from .daypanel import DayPanel
+            self._panel = DayPanel(self)
+        return self._panel
+
+    def toggle_panel(self, source: QWidget | None = None) -> None:
+        """Open today's timeline under `source` (the 今天 button), else under the menu bar dot, else at the mouse."""
+        if source is not None and source.isVisible():
+            anchor = QRect(source.mapToGlobal(QPoint(0, 0)), source.size())
+        else:
+            anchor = self.tray.geometry() if getattr(self, "tray", None) else None
+        self.panel.toggle(anchor)
+
+    def ignore_show(self, seconds: float) -> None:
+        """Don't come back on screen for a "show" from another start in the next few seconds (see message())."""
+        self._quiet_until = time.monotonic() + seconds
+
+    def message(self, msg: bytes) -> None:
+        """From another `timeplanner softbar` start: b"panel" opens the timeline, anything else brings the bar back
+        (unless 下一站 was just opened from the panel: it starts the bar as well, and that must not untuck it)."""
+        if msg.strip() == b"panel":
+            self.toggle_panel(self.today_btn if self.isVisible() else None)
+        elif time.monotonic() >= getattr(self, "_quiet_until", 0.0):
+            self.bring_back()
 
     def _update_tray(self) -> None:
         if not getattr(self, "tray", None):
@@ -644,7 +691,11 @@ def run() -> int:
         bar.show()
     QLocalServer.removeServer(_SERVER)          # a stale socket from a crash would block listen()
     server = QLocalServer()
-    server.newConnection.connect(lambda: (server.nextPendingConnection(), bar.bring_back()))
+    def incoming() -> None:
+        sock = server.nextPendingConnection()
+        sock.readyRead.connect(lambda: bar.message(bytes(sock.readAll())))
+        sock.disconnected.connect(sock.deleteLater)
+    server.newConnection.connect(incoming)
     server.listen(_SERVER)
     return app.exec()
 
